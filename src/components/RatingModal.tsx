@@ -1,0 +1,143 @@
+import React, { useEffect, useState } from 'react';
+import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useApp } from '../context/AppContext';
+import { ExchangeType } from '../types/models';
+import { colors, radius, spacing } from '../theme/theme';
+
+export interface RatingTarget {
+  rateeId: string;
+  rateeName: string;
+  exchangeType: ExchangeType;
+  exchangeId: string;
+  title: string;
+}
+
+interface Props {
+  target: RatingTarget | null;
+  onClose: () => void;
+  onSuccess: (message: string) => void;
+}
+
+export const RatingModal: React.FC<Props> = ({ target, onClose, onSuccess }) => {
+  const { submitRating } = useApp();
+  const [score, setScore] = useState(5);
+  const [feedback, setFeedback] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setScore(5);
+    setFeedback('');
+    setError(null);
+  }, [target]);
+
+  if (!target) return null;
+
+  const handleSubmit = () => {
+    const res = submitRating(
+      target.rateeId,
+      target.exchangeType,
+      target.exchangeId,
+      score,
+      feedback
+    );
+    if (!res.ok) {
+      setError(res.error ?? 'Could not submit rating.');
+      return;
+    }
+    onSuccess(`Rated @${target.rateeName} (${score}/5). Aging reputation factor updated.`);
+    onClose();
+  };
+
+  return (
+    <Modal visible={!!target} animationType="fade" transparent onRequestClose={onClose}>
+      <View style={styles.backdrop}>
+        <View style={styles.card}>
+          <Text style={styles.title}>Rate Peer Exchange</Text>
+          <Text style={styles.subtitle}>
+            @{target.rateeName} • {target.title}
+          </Text>
+
+          <View style={styles.starsRow}>
+            {[1, 2, 3, 4, 5].map((num) => (
+              <Pressable key={num} onPress={() => setScore(num)} style={styles.starBtn}>
+                <Ionicons
+                  name={num <= score ? 'star' : 'star-outline'}
+                  size={30}
+                  color={num <= score ? colors.warning : colors.border}
+                />
+              </Pressable>
+            ))}
+          </View>
+
+          <TextInput
+            style={[styles.input, styles.multiline]}
+            multiline
+            placeholder="Optional feedback on session quality or delivery..."
+            value={feedback}
+            onChangeText={setFeedback}
+          />
+
+          {error && <Text style={styles.error}>{error}</Text>}
+
+          <View style={styles.actions}>
+            <Pressable style={styles.cancelBtn} onPress={onClose}>
+              <Text style={styles.cancelText}>Later</Text>
+            </Pressable>
+            <Pressable style={styles.submitBtn} onPress={handleSubmit}>
+              <Text style={styles.submitText}>Submit Rating</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
+const styles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    justifyContent: 'center',
+    padding: spacing.lg,
+  },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    padding: spacing.lg,
+    gap: spacing.md,
+  },
+  title: { fontSize: 19, fontWeight: '800', color: colors.text },
+  subtitle: { fontSize: 13, color: colors.textMuted },
+  starsRow: { flexDirection: 'row', justifyContent: 'center', gap: 8, paddingVertical: 4 },
+  starBtn: { padding: 4 },
+  input: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    padding: 12,
+    fontSize: 14,
+    backgroundColor: colors.background,
+    color: colors.text,
+  },
+  multiline: { minHeight: 76, textAlignVertical: 'top' },
+  error: { color: colors.danger, fontSize: 13, fontWeight: '600' },
+  actions: { flexDirection: 'row', gap: spacing.sm },
+  cancelBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+  },
+  cancelText: { color: colors.text, fontWeight: '700' },
+  submitBtn: {
+    flex: 2,
+    paddingVertical: 12,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+  },
+  submitText: { color: '#FFFFFF', fontWeight: '700' },
+});

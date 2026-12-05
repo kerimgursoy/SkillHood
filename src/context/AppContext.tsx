@@ -9,13 +9,19 @@ import {
   INITIAL_TRANSACTIONS,
   INITIAL_USERS,
 } from '../data/mockData';
-import { calculateCreditValuation } from '../engine/creditReputation';
+import {
+  calculateAgedScore,
+  calculateCreditValuation,
+  computeAgingWeight,
+  computeReputationFactor,
+} from '../engine/creditReputation';
 import {
   AvailabilitySlot,
   ExchangeType,
   LiveSession,
   Rating,
   ServiceRequest,
+  ServiceStatus,
   SkillCategory,
   SkillListing,
   SkillTier,
@@ -53,7 +59,25 @@ interface AppContextValue {
   getListingValuation: (listing: SkillListing) => ValuationBreakdown;
   createListing: (input: CreateListingInput) => ActionResult;
   bookLiveSession: (listingId: string, slotId: string) => ActionResult;
+  confirmLiveSession: (sessionId: string, asCounterparty?: boolean) => ActionResult;
+  cancelLiveSession: (sessionId: string) => ActionResult;
   createServiceRequest: (listingId: string, description: string, deadline: string) => ActionResult;
+  updateServiceStatus: (
+    requestId: string,
+    status: ServiceStatus,
+    deliverableUrl?: string,
+    deliverableNotes?: string
+  ) => ActionResult;
+  signOffServiceRequest: (requestId: string) => ActionResult;
+  submitRating: (
+    rateeId: string,
+    exchangeType: ExchangeType,
+    exchangeId: string,
+    score: number,
+    feedback: string
+  ) => ActionResult;
+  addAvailabilitySlot: (startIso: string, endIso: string) => ActionResult;
+  deleteAvailabilitySlot: (slotId: string) => ActionResult;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -69,7 +93,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>(INITIAL_SERVICE_REQUESTS);
   const [slots, setSlots] = useState<AvailabilitySlot[]>(INITIAL_SLOTS);
   const [transactions, setTransactions] = useState<Transaction[]>(INITIAL_TRANSACTIONS);
-  const [ratings] = useState<Rating[]>(INITIAL_RATINGS);
+  const [ratings, setRatings] = useState<Rating[]>(INITIAL_RATINGS);
 
   const currentUser = users.find((u) => u._id === currentUserId) ?? null;
 
@@ -137,6 +161,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               },
             }
           : u
+      )
+    );
+  };
+
+  const settleEscrowCredits = (senderId: string, receiverId: string, amount: number) => {
+    setUsers((prev) =>
+      prev.map((u) => {
+        if (u._id === senderId) {
+          return {
+            ...u,
+            wallet: {
+              ...u.wallet,
+              escrow_balance: round2(Math.max(0, u.wallet.escrow_balance - amount)),
+            },
+          };
+        }
+        if (u._id === receiverId) {
+          return {
+            ...u,
+            wallet: {
+              ...u.wallet,
+              available_balance: round2(u.wallet.available_balance + amount),
+            },
+          };
+        }
+        return u;
+      })
+    );
+  };
+
+  const refundEscrowCredits = (senderId: string, amount: number) => {
+    setUsers((prev) =>
+      prev.map((u) =>
+        u._id === senderId
+          ? {
+              ...u,
+              wallet: {
+                available_balance: round2(u.wallet.available_balance + amount),
+                escrow_balance: round2(Math.max(0, u.wallet.escrow_balance - amount)),
+              },
+            }
+          : u
+      )
+    );
+  };
+
+  const markTransactionStatus = (
+    referenceExchangeId: string,
+    status: Transaction['status']
+  ) => {
+    setTransactions((prev) =>
+      prev.map((tx) =>
+        tx.reference_exchange_id === referenceExchangeId ? { ...tx, status } : tx
       )
     );
   };
@@ -216,6 +293,68 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
+  const confirmLiveSession = (sessionId: string, asCounterparty = false): ActionResult => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    const session = liveSessions.find((s) => s._id === sessionId);
+    if (!session) return { ok: false, error: 'Session not found.' };
+    if (session.status !== 'SCHEDULED') return { ok: false, error: 'Session is no longer scheduled.' };
+
+    const isTeacher = session.teacher_id === currentUser._id;
+    const isLearner = session.learner_id === currentUser._id;
+    if (!isTeacher && !isLearner && !asCounterparty) {
+      return { ok: false, error: 'You are not a participant in this session.' };
+    }
+
+    let nextTeacher = session.is_confirmed_by_teacher;
+    let nextLearner = session.is_confirmed_by_learner;
+
+    if (asCounterparty) {
+      if (!session.is_confirmed_by_teacher) nextTeacher = true;
+      else nextLearner = true;
+    } else if (isTeacher) {
+      nextTeacher = true;
+    } else {
+      nextLearner = true;
+    }
+
+    const bothConfirmed = nextTeacher && nextLearner;
+
+    setLiveSessions((prev) =>
+      prev.map((s) =>
+        s._id === sessionId
+          ? {
+              ...s,
+              is_confirmed_by_teacher: nextTeacher,
+              is_confirmed_by_learner: nextLearner,
+              status: bothConfirmed ? 'COMPLETED' : 'SCHEDULED',
+            }
+          : s
+      )
+    );
+
+    if (bothConfirmed) {
+      settleEscrowCredits(session.learner_id, session.teacher_id, session.agreed_credits);
+      markTransactionStatus(session._id, 'COMPLETED');
+    }
+
+    return { ok: true };
+  };
+
+  const cancelLiveSession = (sessionId: string): ActionResult => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    const session = liveSessions.find((s) => s._id === sessionId);
+    if (!session || session.status !== 'SCHEDULED') {
+      return { ok: false, error: 'Only scheduled sessions can be cancelled.' };
+    }
+
+    setLiveSessions((prev) =>
+      prev.map((s) => (s._id === sessionId ? { ...s, status: 'CANCELLED' } : s))
+    );
+    refundEscrowCredits(session.learner_id, session.agreed_credits);
+    markTransactionStatus(session._id, 'REFUNDED');
+    return { ok: true };
+  };
+
   const createServiceRequest = (
     listingId: string,
     description: string,
@@ -264,6 +403,134 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
+  const updateServiceStatus = (
+    requestId: string,
+    status: ServiceStatus,
+    deliverableUrl?: string,
+    deliverableNotes?: string
+  ): ActionResult => {
+    const reqItem = serviceRequests.find((r) => r._id === requestId);
+    if (!reqItem) return { ok: false, error: 'Service request not found.' };
+    if (reqItem.status === 'COMPLETED') {
+      return { ok: false, error: 'Completed requests cannot be modified.' };
+    }
+
+    const cleanUrl = deliverableUrl?.trim();
+    const cleanNotes = deliverableNotes?.trim();
+
+    setServiceRequests((prev) =>
+      prev.map((r) => {
+        if (r._id !== requestId) return r;
+        const nextUrls =
+          cleanUrl && !r.deliverable_urls.includes(cleanUrl)
+            ? [...r.deliverable_urls, cleanUrl]
+            : r.deliverable_urls;
+        return {
+          ...r,
+          status,
+          deliverable_notes: cleanNotes || r.deliverable_notes,
+          deliverable_urls: nextUrls,
+        };
+      })
+    );
+    return { ok: true };
+  };
+
+  const signOffServiceRequest = (requestId: string): ActionResult => {
+    const reqItem = serviceRequests.find((r) => r._id === requestId);
+    if (!reqItem) return { ok: false, error: 'Service request not found.' };
+    if (reqItem.status === 'COMPLETED') return { ok: false, error: 'Already completed.' };
+
+    setServiceRequests((prev) =>
+      prev.map((r) => (r._id === requestId ? { ...r, status: 'COMPLETED' } : r))
+    );
+    settleEscrowCredits(reqItem.requester_id, reqItem.provider_id, reqItem.agreed_credits);
+    markTransactionStatus(reqItem._id, 'COMPLETED');
+    return { ok: true };
+  };
+
+  const submitRating = (
+    rateeId: string,
+    exchangeType: ExchangeType,
+    exchangeId: string,
+    score: number,
+    feedback: string
+  ): ActionResult => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    if (score < 1 || score > 5) return { ok: false, error: 'Rating score must be between 1 and 5.' };
+
+    const nowIso = new Date().toISOString();
+    const newRating: Rating = {
+      _id: `r_${Date.now()}`,
+      rater_id: currentUser._id,
+      ratee_id: rateeId,
+      exchange_type: exchangeType,
+      exchange_id: exchangeId,
+      score,
+      decay_weight: round2(computeAgingWeight(nowIso)),
+      feedback: feedback.trim(),
+      created_at: nowIso,
+    };
+
+    const updatedRatings = [newRating, ...ratings];
+    const targetRatings = updatedRatings.filter((r) => r.ratee_id === rateeId);
+    const agedScore = calculateAgedScore(targetRatings);
+    const repFactor = computeReputationFactor(agedScore);
+
+    setRatings(updatedRatings);
+    setUsers((prev) =>
+      prev.map((u) =>
+        u._id === rateeId
+          ? { ...u, reputation_score: agedScore, reputation_factor: repFactor }
+          : u
+      )
+    );
+    return { ok: true };
+  };
+
+  const addAvailabilitySlot = (startIso: string, endIso: string): ActionResult => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    const startMs = Date.parse(startIso);
+    const endMs = Date.parse(endIso);
+    if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+      return { ok: false, error: 'Use valid ISO dates (e.g. 2026-12-15T16:00:00Z).' };
+    }
+    if (endMs <= startMs) {
+      return { ok: false, error: 'End time must be later than start time.' };
+    }
+
+    const overlaps = slots.some((s) => {
+      if (s.user_id !== currentUser._id) return false;
+      const sStart = Date.parse(s.start_time);
+      const sEnd = Date.parse(s.end_time);
+      return startMs < sEnd && endMs > sStart;
+    });
+    if (overlaps) {
+      return { ok: false, error: 'This slot overlaps with an existing availability window.' };
+    }
+
+    const newSlot: AvailabilitySlot = {
+      _id: `s_${Date.now()}`,
+      user_id: currentUser._id,
+      start_time: new Date(startMs).toISOString(),
+      end_time: new Date(endMs).toISOString(),
+      is_booked: false,
+    };
+
+    setSlots((prev) => [...prev, newSlot]);
+    return { ok: true };
+  };
+
+  const deleteAvailabilitySlot = (slotId: string): ActionResult => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    const slot = slots.find((s) => s._id === slotId && s.user_id === currentUser._id);
+    if (!slot) return { ok: false, error: 'Slot not found.' };
+    if (slot.is_booked) return { ok: false, error: 'Booked slots cannot be deleted.' };
+
+    setSlots((prev) => prev.filter((s) => s._id !== slotId));
+    return { ok: true };
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -282,7 +549,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         getListingValuation,
         createListing,
         bookLiveSession,
+        confirmLiveSession,
+        cancelLiveSession,
         createServiceRequest,
+        updateServiceStatus,
+        signOffServiceRequest,
+        submitRating,
+        addAvailabilitySlot,
+        deleteAvailabilitySlot,
       }}
     >
       {children}

@@ -6,9 +6,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { AppHeader } from '../components/AppHeader';
 import { AuthScreen } from '../screens/AuthScreen';
+import { ExploreScreen } from '../screens/ExploreScreen';
+import { ExchangesScreen } from '../screens/ExchangesScreen';
+import { WalletScreen } from '../screens/WalletScreen';
+import { ScheduleScreen } from '../screens/ScheduleScreen';
 import { PlaceholderScreen } from '../screens/PlaceholderScreen';
 import { colors } from '../theme/theme';
-import { ExploreScreen } from '../screens/ExploreScreen';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -35,15 +38,9 @@ const MainTabs: React.FC = () => (
     })}
   >
     <Tab.Screen name="Explore" component={ExploreScreen} options={{ title: 'Explore Marketplace' }} />
-    <Tab.Screen name="Exchanges">
-      {() => <PlaceholderScreen name="My Exchanges" description="Phase 3: Live sessions, dual confirmation & service tasks." />}
-    </Tab.Screen>
-    <Tab.Screen name="Wallet">
-      {() => <PlaceholderScreen name="Credit Wallet" description="Phase 4: Balance, escrow & 4-factor formula breakdown." />}
-    </Tab.Screen>
-    <Tab.Screen name="Schedule">
-      {() => <PlaceholderScreen name="Schedule & Availability" description="Phase 4: Weekly slots & conflict checks." />}
-    </Tab.Screen>
+    <Tab.Screen name="Exchanges" component={ExchangesScreen} options={{ title: 'My Exchanges' }} />
+    <Tab.Screen name="Wallet" component={WalletScreen} options={{ title: 'Credit Wallet' }} />
+    <Tab.Screen name="Schedule" component={ScheduleScreen} options={{ title: 'Schedule & Availability' }} />
     <Tab.Screen name="Profile">
       {() => <PlaceholderScreen name="Profile & Privacy" description="Phase 5: Bio, skills, GDPR/KVKK export & delete." showLogout />}
     </Tab.Screen>
