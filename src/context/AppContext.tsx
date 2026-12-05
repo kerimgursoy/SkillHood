@@ -43,6 +43,18 @@ export interface CreateListingInput {
   tier_level: SkillTier;
 }
 
+export interface UserDataExport {
+  exported_at: string;
+  standard: 'GDPR Art. 20 / KVKK';
+  user: User;
+  listings: SkillListing[];
+  live_sessions: LiveSession[];
+  service_requests: ServiceRequest[];
+  transactions: Transaction[];
+  ratings: Rating[];
+  availability_slots: AvailabilitySlot[];
+}
+
 interface AppContextValue {
   currentUser: User | null;
   users: User[];
@@ -58,6 +70,7 @@ interface AppContextValue {
   logout: () => void;
   getListingValuation: (listing: SkillListing) => ValuationBreakdown;
   createListing: (input: CreateListingInput) => ActionResult;
+  toggleListingActive: (listingId: string) => ActionResult;
   bookLiveSession: (listingId: string, slotId: string) => ActionResult;
   confirmLiveSession: (sessionId: string, asCounterparty?: boolean) => ActionResult;
   cancelLiveSession: (sessionId: string) => ActionResult;
@@ -78,6 +91,9 @@ interface AppContextValue {
   ) => ActionResult;
   addAvailabilitySlot: (startIso: string, endIso: string) => ActionResult;
   deleteAvailabilitySlot: (slotId: string) => ActionResult;
+  updateProfile: (username: string, bio: string) => ActionResult;
+  exportUserData: () => UserDataExport | null;
+  deleteAccount: () => ActionResult;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -102,9 +118,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!cleanEmail || password.length < 4) {
       return { ok: false, error: 'Enter a valid email and at least 4 characters.' };
     }
-    const found = users.find((u) => u.email.toLowerCase() === cleanEmail);
+    const found = users.find((u) => u.email.toLowerCase() === cleanEmail && u.is_active);
     if (!found) {
-      return { ok: false, error: 'Account not found. Try demo@skillhood.app or Register.' };
+      return { ok: false, error: 'Account not found or inactive. Try demo@skillhood.app or Register.' };
     }
     setCurrentUserId(found._id);
     return { ok: true };
@@ -236,6 +252,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     setListings((prev) => [newListing, ...prev]);
+    return { ok: true };
+  };
+
+  const toggleListingActive = (listingId: string): ActionResult => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    const target = listings.find((l) => l._id === listingId && l.user_id === currentUser._id);
+    if (!target) return { ok: false, error: 'Listing not found.' };
+
+    setListings((prev) =>
+      prev.map((l) => (l._id === listingId ? { ...l, is_active: !l.is_active } : l))
+    );
     return { ok: true };
   };
 
@@ -531,6 +558,68 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
+  const updateProfile = (username: string, bio: string): ActionResult => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    const cleanName = username.trim();
+    if (cleanName.length < 3) {
+      return { ok: false, error: 'Username must be at least 3 characters.' };
+    }
+    if (
+      users.some(
+        (u) => u._id !== currentUser._id && u.username.toLowerCase() === cleanName.toLowerCase()
+      )
+    ) {
+      return { ok: false, error: 'That username is already taken.' };
+    }
+
+    setUsers((prev) =>
+      prev.map((u) =>
+        u._id === currentUser._id ? { ...u, username: cleanName, bio: bio.trim() } : u
+      )
+    );
+    return { ok: true };
+  };
+
+  const exportUserData = (): UserDataExport | null => {
+    if (!currentUser) return null;
+    const uid = currentUser._id;
+    return {
+      exported_at: new Date().toISOString(),
+      standard: 'GDPR Art. 20 / KVKK',
+      user: currentUser,
+      listings: listings.filter((l) => l.user_id === uid),
+      live_sessions: liveSessions.filter((s) => s.teacher_id === uid || s.learner_id === uid),
+      service_requests: serviceRequests.filter(
+        (r) => r.requester_id === uid || r.provider_id === uid
+      ),
+      transactions: transactions.filter((t) => t.sender_id === uid || t.receiver_id === uid),
+      ratings: ratings.filter((r) => r.rater_id === uid || r.ratee_id === uid),
+      availability_slots: slots.filter((s) => s.user_id === uid),
+    };
+  };
+
+  const deleteAccount = (): ActionResult => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    const uid = currentUser._id;
+
+    setListings((prev) => prev.map((l) => (l.user_id === uid ? { ...l, is_active: false } : l)));
+    setUsers((prev) =>
+      prev.map((u) =>
+        u._id === uid
+          ? {
+              ...u,
+              username: `deleted_${u._id.slice(-4)}`,
+              email: `redacted_${u._id}@skillhood.invalid`,
+              bio: undefined,
+              is_active: false,
+            }
+          : u
+      )
+    );
+    setCurrentUserId(null);
+    return { ok: true };
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -548,6 +637,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         logout,
         getListingValuation,
         createListing,
+        toggleListingActive,
         bookLiveSession,
         confirmLiveSession,
         cancelLiveSession,
@@ -557,6 +647,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         submitRating,
         addAvailabilitySlot,
         deleteAvailabilitySlot,
+        updateProfile,
+        exportUserData,
+        deleteAccount,
       }}
     >
       {children}

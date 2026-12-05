@@ -10,7 +10,7 @@ import { ExploreScreen } from '../screens/ExploreScreen';
 import { ExchangesScreen } from '../screens/ExchangesScreen';
 import { WalletScreen } from '../screens/WalletScreen';
 import { ScheduleScreen } from '../screens/ScheduleScreen';
-import { PlaceholderScreen } from '../screens/PlaceholderScreen';
+import { ProfileScreen } from '../screens/ProfileScreen';
 import { colors } from '../theme/theme';
 
 const Stack = createNativeStackNavigator();
@@ -41,9 +41,7 @@ const MainTabs: React.FC = () => (
     <Tab.Screen name="Exchanges" component={ExchangesScreen} options={{ title: 'My Exchanges' }} />
     <Tab.Screen name="Wallet" component={WalletScreen} options={{ title: 'Credit Wallet' }} />
     <Tab.Screen name="Schedule" component={ScheduleScreen} options={{ title: 'Schedule & Availability' }} />
-    <Tab.Screen name="Profile">
-      {() => <PlaceholderScreen name="Profile & Privacy" description="Phase 5: Bio, skills, GDPR/KVKK export & delete." showLogout />}
-    </Tab.Screen>
+    <Tab.Screen name="Profile" component={ProfileScreen} options={{ title: 'Profile & Privacy' }} />
   </Tab.Navigator>
 );
 
