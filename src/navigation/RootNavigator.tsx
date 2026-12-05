@@ -8,6 +8,7 @@ import { AppHeader } from '../components/AppHeader';
 import { AuthScreen } from '../screens/AuthScreen';
 import { PlaceholderScreen } from '../screens/PlaceholderScreen';
 import { colors } from '../theme/theme';
+import { ExploreScreen } from '../screens/ExploreScreen';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -33,9 +34,7 @@ const MainTabs: React.FC = () => (
       ),
     })}
   >
-    <Tab.Screen name="Explore">
-      {() => <PlaceholderScreen name="Explore Marketplace" description="Phase 2: Search, filters & live credit valuation." />}
-    </Tab.Screen>
+    <Tab.Screen name="Explore" component={ExploreScreen} options={{ title: 'Explore Marketplace' }} />
     <Tab.Screen name="Exchanges">
       {() => <PlaceholderScreen name="My Exchanges" description="Phase 3: Live sessions, dual confirmation & service tasks." />}
     </Tab.Screen>
