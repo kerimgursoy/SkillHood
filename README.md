@@ -1,0 +1,2 @@
+# SkillHood
+bitirme projesi
