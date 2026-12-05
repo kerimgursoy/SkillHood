@@ -1,20 +1,21 @@
-SkillHood Mobile
+Markdown
+# SkillHood Mobile
+
 SkillHood is a cross-platform mobile client built with React Native, Expo, and TypeScript for peer-to-peer skill and service exchanges powered by an internal credit economy, escrow locks, dual confirmation, time-decaying reputation scoring, and GDPR/KVKK privacy controls.
 
-Prerequisites
-Node.js (LTS) and npm
+## Prerequisites
 
-Git
+- **Node.js (LTS)** and `npm`
+- **Git**
+- **VS Code** (or your preferred code editor)
+- **Browser** (Chrome/Edge/Firefox with DevTools device toolbar for web simulation) or **Android Studio** (for Android emulator) or **Expo Go** (on a physical device)
 
-VS Code (or your preferred code editor)
+## Installation
 
-Browser (Chrome/Edge/Firefox with DevTools device toolbar for web simulation) or Android Studio (for Android emulator) or Expo Go (on a physical device)
+1. Clone the repository and enter the project directory:
 
-Installation
-Clone the repository and enter the project directory:
-
-Bash
-git clone https://github.com/kerimgursoy/SkillHood.git
+```bash
+git clone [https://github.com/kerimgursoy/SkillHood.git](https://github.com/kerimgursoy/SkillHood.git)
 cd SkillHood
 Install dependencies:
 
