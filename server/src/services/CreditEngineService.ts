@@ -1,0 +1,371 @@
+import mongoose, { ClientSession, Types } from 'mongoose';
+import {
+  ExchangeType,
+  LiveSession,
+  ServiceRequest,
+  SkillCategory,
+  SkillListing,
+  SkillTier,
+  Transaction,
+  User,
+  ValuationBreakdown,
+} from '../models';
+import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
+import { clamp, round2 } from '../utils/math';
+
+export const CREDIT_CONSTANTS = {
+  BASE_RATE: 10.0,
+  DEMAND_CEILING: 2.5,
+  DEMAND_FLOOR: 0.5,
+  REP_CEILING: 1.5,
+  REP_FLOOR: 0.8,
+} as const;
+
+const TIER_MULTIPLIERS: Record<SkillTier, number> = {
+  BEGINNER: 1.0,
+  INTERMEDIATE: 1.25,
+  ADVANCED: 1.5,
+};
+
+export function getTierMultiplier(tier: SkillTier): number {
+  return TIER_MULTIPLIERS[tier] ?? 1.0;
+}
+
+export function computeDemandFactor(activeRequestsCount: number, activeProvidersCount: number): number {
+  if (activeProvidersCount <= 0) {
+    return activeRequestsCount > 0 ? CREDIT_CONSTANTS.DEMAND_CEILING : 1.0;
+  }
+  const ratio = activeRequestsCount / activeProvidersCount;
+  return round2(clamp(ratio, CREDIT_CONSTANTS.DEMAND_FLOOR, CREDIT_CONSTANTS.DEMAND_CEILING));
+}
+
+export function calculateCreditValuation(
+  skillValue: number,
+  rawDemandFactor: number,
+  rawReputationFactor: number,
+  durationMinutes = 60
+): ValuationBreakdown {
+  if (durationMinutes <= 0) {
+    throw new BadRequestError('Duration must be greater than zero.');
+  }
+  const base_rate = CREDIT_CONSTANTS.BASE_RATE;
+  const skill_value = round2(skillValue);
+  const demand_factor = round2(
+    clamp(rawDemandFactor, CREDIT_CONSTANTS.DEMAND_FLOOR, CREDIT_CONSTANTS.DEMAND_CEILING)
+  );
+  const reputation_factor = round2(
+    clamp(rawReputationFactor, CREDIT_CONSTANTS.REP_FLOOR, CREDIT_CONSTANTS.REP_CEILING)
+  );
+  const durationScale = durationMinutes / 60;
+  const total_credits = round2(
+    base_rate * skill_value * demand_factor * reputation_factor * durationScale
+  );
+
+  return {
+    base_rate,
+    skill_value,
+    demand_factor,
+    reputation_factor,
+    total_credits,
+  };
+}
+
+export async function runInTransaction<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> {
+  const session = await mongoose.startSession();
+  try {
+    let result!: T;
+    await session.withTransaction(async () => {
+      result = await fn(session);
+    });
+    return result;
+  } finally {
+    await session.endSession();
+  }
+}
+
+export class CreditEngineService {
+  static async getCategoryDemandFactor(categoryId: Types.ObjectId | string): Promise<number> {
+    const categoryListings = await SkillListing.find({ category_id: categoryId, is_active: true })
+      .select('_id user_id')
+      .lean();
+
+    const uniqueProviders = new Set(categoryListings.map((l) => l.user_id.toString())).size;
+    const listingIds = categoryListings.map((l) => l._id);
+
+    if (listingIds.length === 0) {
+      return 1.0;
+    }
+
+    const [activeLiveCount, activeServiceCount] = await Promise.all([
+      LiveSession.countDocuments({ skill_id: { $in: listingIds }, status: 'SCHEDULED' }),
+      ServiceRequest.countDocuments({
+        skill_id: { $in: listingIds },
+        status: { $in: ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS'] },
+      }),
+    ]);
+
+    return computeDemandFactor(activeLiveCount + activeServiceCount, uniqueProviders);
+  }
+
+  static async calculateCreditValue(
+    skillId: string,
+    providerId?: string,
+    durationMinutes = 60
+  ): Promise<ValuationBreakdown> {
+    const listing = await SkillListing.findById(skillId).lean();
+    if (!listing || !listing.is_active) {
+      throw new NotFoundError('Active skill listing not found.');
+    }
+
+    const resolvedProviderId = providerId || listing.user_id.toString();
+    const [category, provider, demandFactor] = await Promise.all([
+      SkillCategory.findById(listing.category_id).lean(),
+      User.findById(resolvedProviderId).select('reputation_factor is_active').lean(),
+      this.getCategoryDemandFactor(listing.category_id),
+    ]);
+
+    if (!category) {
+      throw new NotFoundError('Skill category not found.');
+    }
+    if (!provider || !provider.is_active) {
+      throw new NotFoundError('Provider not found or inactive.');
+    }
+
+    const effectiveSkillValue = round2(
+      category.base_skill_value * getTierMultiplier(listing.tier_level)
+    );
+
+    return calculateCreditValuation(
+      effectiveSkillValue,
+      demandFactor,
+      provider.reputation_factor,
+      durationMinutes
+    );
+  }
+
+  static async escrowCredits(params: {
+    senderId: string | Types.ObjectId;
+    receiverId: string | Types.ObjectId;
+    exchangeType: ExchangeType;
+    referenceExchangeId: string | Types.ObjectId;
+    breakdown: ValuationBreakdown;
+    idempotencyKey: string;
+    session: ClientSession;
+  }) {
+    const {
+      senderId,
+      receiverId,
+      exchangeType,
+      referenceExchangeId,
+      breakdown,
+      idempotencyKey,
+      session,
+    } = params;
+
+    const amount = round2(breakdown.total_credits);
+    if (amount < 0) {
+      throw new BadRequestError('Credit amount cannot be negative.');
+    }
+
+    const existingTx = await Transaction.findOne({ idempotency_key: idempotencyKey }).session(session);
+    if (existingTx) {
+      return existingTx;
+    }
+
+    const updatedSender = await User.findOneAndUpdate(
+      {
+        _id: senderId,
+        is_active: true,
+        'wallet.available_balance': { $gte: amount },
+      },
+      {
+        $inc: {
+          'wallet.available_balance': -amount,
+          'wallet.escrow_balance': amount,
+        },
+      },
+      { new: true, session }
+    );
+
+    if (!updatedSender) {
+      throw new BadRequestError('Insufficient available credits or inactive account.');
+    }
+
+    // Normalize floating-point rounding drift to 2 decimals
+    updatedSender.wallet.available_balance = round2(updatedSender.wallet.available_balance);
+    updatedSender.wallet.escrow_balance = round2(updatedSender.wallet.escrow_balance);
+    await updatedSender.save({ session });
+
+    const [tx] = await Transaction.create(
+      [
+        {
+          sender_id: senderId,
+          receiver_id: receiverId,
+          exchange_type: exchangeType,
+          reference_exchange_id: referenceExchangeId,
+          amount,
+          factor_breakdown: breakdown,
+          idempotency_key: idempotencyKey,
+          status: 'ESCROWED',
+        },
+      ],
+      { session }
+    );
+
+    return tx;
+  }
+
+  static async releaseEscrow(params: {
+    referenceExchangeId: string | Types.ObjectId;
+    session: ClientSession;
+  }) {
+    const { referenceExchangeId, session } = params;
+
+    const existingCompletedOrRefunded = await Transaction.findOne({
+      reference_exchange_id: referenceExchangeId,
+    }).session(session);
+
+    if (!existingCompletedOrRefunded) {
+      throw new NotFoundError('Escrow transaction not found.');
+    }
+    if (existingCompletedOrRefunded.status === 'REFUNDED') {
+      return existingCompletedOrRefunded;
+    }
+    if (existingCompletedOrRefunded.status !== 'ESCROWED') {
+      throw new ConflictError(`Cannot refund transaction in ${existingCompletedOrRefunded.status} state.`);
+    }
+
+    const tx = await Transaction.findOneAndUpdate(
+      { _id: existingCompletedOrRefunded._id, status: 'ESCROWED' },
+      { $set: { status: 'REFUNDED' } },
+      { new: true, session }
+    );
+
+    if (!tx) {
+      throw new ConflictError('Escrow transaction already processed.');
+    }
+
+    const amount = round2(tx.amount);
+    const updatedSender = await User.findOneAndUpdate(
+      {
+        _id: tx.sender_id,
+        'wallet.escrow_balance': { $gte: amount },
+      },
+      {
+        $inc: {
+          'wallet.escrow_balance': -amount,
+          'wallet.available_balance': amount,
+        },
+      },
+      { new: true, session }
+    );
+
+    if (!updatedSender) {
+      throw new ConflictError('Escrow balance mismatch during refund.');
+    }
+
+    updatedSender.wallet.available_balance = round2(updatedSender.wallet.available_balance);
+    updatedSender.wallet.escrow_balance = round2(updatedSender.wallet.escrow_balance);
+    await updatedSender.save({ session });
+
+    return tx;
+  }
+
+  static async freezeEscrowForDispute(params: {
+    referenceExchangeId: string | Types.ObjectId;
+    session: ClientSession;
+  }) {
+    const tx = await Transaction.findOneAndUpdate(
+      { reference_exchange_id: params.referenceExchangeId, status: 'ESCROWED' },
+      { $set: { status: 'DISPUTED' } },
+      { new: true, session: params.session }
+    );
+    return tx;
+  }
+
+  static async executeTransfer(params: {
+    referenceExchangeId: string | Types.ObjectId;
+    session: ClientSession;
+  }) {
+    const { referenceExchangeId, session } = params;
+
+    const existing = await Transaction.findOne({
+      reference_exchange_id: referenceExchangeId,
+    }).session(session);
+
+    if (!existing) {
+      throw new NotFoundError('Escrow transaction not found for exchange.');
+    }
+
+    // Idempotent retry safety: never double-transfer
+    if (existing.status === 'COMPLETED') {
+      return existing;
+    }
+
+    if (existing.status === 'DISPUTED') {
+      throw new ConflictError('Credits are frozen while this exchange is disputed.');
+    }
+
+    if (existing.status !== 'ESCROWED') {
+      throw new ConflictError(`Cannot settle transaction in ${existing.status} state.`);
+    }
+
+    const tx = await Transaction.findOneAndUpdate(
+      { _id: existing._id, status: 'ESCROWED' },
+      { $set: { status: 'COMPLETED' } },
+      { new: true, session }
+    );
+
+    if (!tx) {
+      // Concurrent settle won; re-read and return idempotently
+      const settled = await Transaction.findById(existing._id).session(session);
+      if (settled && settled.status === 'COMPLETED') {
+        return settled;
+      }
+      throw new ConflictError('Concurrent transfer conflict.');
+    }
+
+    const amount = round2(tx.amount);
+
+    const updatedSender = await User.findOneAndUpdate(
+      {
+        _id: tx.sender_id,
+        'wallet.escrow_balance': { $gte: amount },
+      },
+      {
+        $inc: {
+          'wallet.escrow_balance': -amount,
+        },
+      },
+      { new: true, session }
+    );
+
+    if (!updatedSender) {
+      throw new ConflictError('Sender escrow balance insufficient for settlement.');
+    }
+
+    updatedSender.wallet.escrow_balance = round2(updatedSender.wallet.escrow_balance);
+    await updatedSender.save({ session });
+
+    const updatedReceiver = await User.findOneAndUpdate(
+      { _id: tx.receiver_id },
+      {
+        $inc: {
+          'wallet.available_balance': amount,
+          'wallet.lifetime_earned': amount,
+        },
+      },
+      { new: true, session }
+    );
+
+    if (!updatedReceiver) {
+      throw new NotFoundError('Receiver account not found.');
+    }
+
+    updatedReceiver.wallet.available_balance = round2(updatedReceiver.wallet.available_balance);
+    updatedReceiver.wallet.lifetime_earned = round2(updatedReceiver.wallet.lifetime_earned);
+    await updatedReceiver.save({ session });
+
+    return tx;
+  }
+}

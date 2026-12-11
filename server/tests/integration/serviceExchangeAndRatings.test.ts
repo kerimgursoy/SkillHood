@@ -1,0 +1,221 @@
+import request from 'supertest';
+import { createApp } from '../../src/app';
+import { SkillCategory, SkillListing, Transaction, User } from '../../src/models';
+import { clearTestDb, mockFirebaseService, setupTestDb, teardownTestDb } from './setup';
+
+const app = createApp();
+
+describe('Integration: Service Exchanges & Ratings (SERV-001..005, REPU-001..003)', () => {
+  beforeAll(async () => {
+    await setupTestDb();
+  });
+
+  beforeEach(async () => {
+    await clearTestDb();
+    mockFirebaseService();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await teardownTestDb();
+  });
+
+  async function setupServiceListing() {
+    const aliceRes = await request(app)
+      .post('/api/auth/register')
+      .set('Authorization', 'Bearer token-alice')
+      .send({ username: 'alice_provider', email: 'alice@skillhood.app' });
+    const bobRes = await request(app)
+      .post('/api/auth/register')
+      .set('Authorization', 'Bearer token-bob')
+      .send({ username: 'bob_requester', email: 'bob@skillhood.app' });
+    await request(app)
+      .post('/api/auth/register')
+      .set('Authorization', 'Bearer token-charlie')
+      .send({ username: 'charlie_other', email: 'charlie@skillhood.app' });
+
+    const category = await SkillCategory.create({ name: 'Design', base_skill_value: 1.4 });
+    const listing = await SkillListing.create({
+      user_id: aliceRes.body.user._id,
+      category_id: category._id,
+      title: 'Mobile UX Audit',
+      description: 'Asynchronous WCAG 2.1 accessibility and UX review.',
+      exchange_type: 'SERVICE',
+      tier_level: 'BEGINNER',
+      is_active: true,
+    });
+
+    return { alice: aliceRes.body.user, bob: bobRes.body.user, listing };
+  }
+
+  test('SERV-001..004 & REPU-001..003: full service lifecycle -> sign-off -> rating updates ReputationFactor', async () => {
+    const { alice, bob, listing } = await setupServiceListing();
+
+    const createRes = await request(app)
+      .post('/api/serviceexchanges')
+      .set('Authorization', 'Bearer token-bob')
+      .send({
+        skill_id: listing._id.toString(),
+        description: 'Please audit our 5 onboarding screens for color contrast.',
+        duration_minutes: 60,
+      });
+    expect(createRes.status).toBe(201);
+    const serviceId = createRes.body.service_request._id;
+
+    const getServiceRes = await request(app)
+      .get(`/api/serviceexchanges/${serviceId}`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(getServiceRes.status).toBe(200);
+
+    // Invalid jump REQUESTED -> COMPLETED rejected
+    const badJump = await request(app)
+      .put(`/api/serviceexchanges/${serviceId}/status`)
+      .set('Authorization', 'Bearer token-alice')
+      .send({ status: 'COMPLETED' });
+    expect(badJump.status).toBe(400);
+
+    // Requester cannot update status -> 403
+    const requesterStatus = await request(app)
+      .put(`/api/serviceexchanges/${serviceId}/status`)
+      .set('Authorization', 'Bearer token-bob')
+      .send({ status: 'ACCEPTED' });
+    expect(requesterStatus.status).toBe(403);
+
+    // Rating before completion rejected -> 400
+    const earlyRating = await request(app)
+      .post('/api/ratings')
+      .set('Authorization', 'Bearer token-bob')
+      .send({ exchange_id: serviceId, exchange_type: 'SERVICE', rating: 5 });
+    expect(earlyRating.status).toBe(400);
+
+    // Provider steps through ACCEPTED -> IN_PROGRESS -> COMPLETED with deliverable
+    expect(
+      (
+        await request(app)
+          .put(`/api/serviceexchanges/${serviceId}/status`)
+          .set('Authorization', 'Bearer token-alice')
+          .send({ status: 'ACCEPTED' })
+      ).status
+    ).toBe(200);
+
+    expect(
+      (
+        await request(app)
+          .put(`/api/serviceexchanges/${serviceId}/status`)
+          .set('Authorization', 'Bearer token-alice')
+          .send({ status: 'IN_PROGRESS' })
+      ).status
+    ).toBe(200);
+
+    expect(
+      (
+        await request(app)
+          .put(`/api/serviceexchanges/${serviceId}/status`)
+          .set('Authorization', 'Bearer token-alice')
+          .send({
+            status: 'COMPLETED',
+            deliverable_notes: 'Audit report attached.',
+            deliverable_urls: ['https://storage.skillhood.app/audit.pdf'],
+          })
+      ).status
+    ).toBe(200);
+
+    // Provider cannot sign off -> 403
+    const providerSignOff = await request(app)
+      .post(`/api/serviceexchanges/${serviceId}/sign-off`)
+      .set('Authorization', 'Bearer token-alice');
+    expect(providerSignOff.status).toBe(403);
+
+    // Requester signs off -> credits settle
+    const signOff = await request(app)
+      .post(`/api/serviceexchanges/${serviceId}/sign-off`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(signOff.status).toBe(200);
+    expect(signOff.body.transaction.status).toBe('COMPLETED');
+
+    // Second sign-off rejected -> 409
+    const secondSignOff = await request(app)
+      .post(`/api/serviceexchanges/${serviceId}/sign-off`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(secondSignOff.status).toBe(409);
+
+    // Submit 5-star rating -> updates Alice's reputation score & factor
+    const rateRes = await request(app)
+      .post('/api/ratings')
+      .set('Authorization', 'Bearer token-bob')
+      .send({
+        exchange_id: serviceId,
+        exchange_type: 'SERVICE',
+        rating: 5,
+        tags: ['Thorough', 'Fast'],
+        feedback: 'Super helpful accessibility breakdown!',
+      });
+    expect(rateRes.status).toBe(201);
+    expect(rateRes.body.updatedStats.reputation_score).toBe(5);
+    expect(rateRes.body.updatedStats.reputation_factor).toBe(1.5);
+
+    // Duplicate rating rejected -> 409
+    const dupRate = await request(app)
+      .post('/api/ratings')
+      .set('Authorization', 'Bearer token-bob')
+      .send({ exchange_id: serviceId, rating: 4 });
+    expect(dupRate.status).toBe(409);
+
+    // Non-participant rating rejected -> 403
+    const outsiderRate = await request(app)
+      .post('/api/ratings')
+      .set('Authorization', 'Bearer token-charlie')
+      .send({ exchange_id: serviceId, rating: 1 });
+    expect(outsiderRate.status).toBe(403);
+
+    // Public ratings endpoint exposes no private data (email/wallet)
+    const publicRatings = await request(app).get(`/api/ratings/user/${alice._id}`);
+    expect(publicRatings.status).toBe(200);
+    expect(publicRatings.body.distribution['5']).toBe(1);
+    expect(publicRatings.body.user.email).toBeUndefined();
+    expect(publicRatings.body.user.wallet).toBeUndefined();
+
+    // Next estimate reflects Alice's new 1.50 ReputationFactor
+    const nextEstimate = await request(app)
+      .post('/api/credits/calculate-estimate')
+      .set('Authorization', 'Bearer token-bob')
+      .send({ skill_id: listing._id.toString() });
+    expect(nextEstimate.body.breakdown.reputation_factor).toBe(1.5);
+
+    const aliceDb = await User.findById(alice._id).lean();
+    const bobDb = await User.findById(bob._id).lean();
+    expect(aliceDb?.wallet.available_balance).toBeGreaterThan(100);
+    expect(bobDb?.wallet.escrow_balance).toBe(0);
+  });
+
+  test('SERV-005: raising a dispute freezes escrowed credits and blocks sign-off', async () => {
+    const { listing } = await setupServiceListing();
+
+    const createRes = await request(app)
+      .post('/api/serviceexchanges')
+      .set('Authorization', 'Bearer token-bob')
+      .send({
+        skill_id: listing._id.toString(),
+        description: 'Need full 5-screen UX audit.',
+      });
+    const serviceId = createRes.body.service_request._id;
+
+    const disputeRes = await request(app)
+      .post(`/api/serviceexchanges/${serviceId}/dispute`)
+      .set('Authorization', 'Bearer token-bob')
+      .send({ reason: 'Provider did not respond within deadline.' });
+    expect(disputeRes.status).toBe(200);
+    expect(disputeRes.body.service_request.status).toBe('DISPUTED');
+
+    const tx = await Transaction.findOne({ reference_exchange_id: serviceId }).lean();
+    expect(tx?.status).toBe('DISPUTED');
+
+    const signOffAfterDispute = await request(app)
+      .post(`/api/serviceexchanges/${serviceId}/sign-off`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(signOffAfterDispute.status).toBe(409);
+  });
+});

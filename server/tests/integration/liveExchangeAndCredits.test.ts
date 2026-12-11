@@ -1,0 +1,312 @@
+import request from 'supertest';
+import { createApp } from '../../src/app';
+import {
+  AvailabilitySlot,
+  Notification,
+  SkillCategory,
+  SkillListing,
+  Transaction,
+  User,
+} from '../../src/models';
+import { CreditEngineService, runInTransaction } from '../../src/services/CreditEngineService';
+import { clearTestDb, mockFirebaseService, setupTestDb, teardownTestDb } from './setup';
+
+const app = createApp();
+
+describe('Integration: Live Exchange, Escrow & Credit Integrity (LIVE-001..003, CRED-003..005, NOTI-001..003)', () => {
+  let spies: ReturnType<typeof mockFirebaseService>;
+
+  beforeAll(async () => {
+    await setupTestDb();
+  });
+
+  beforeEach(async () => {
+    await clearTestDb();
+    spies = mockFirebaseService();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await teardownTestDb();
+  });
+
+  async function setupExchangeActors() {
+    const aliceRes = await request(app)
+      .post('/api/auth/register')
+      .set('Authorization', 'Bearer token-alice')
+      .send({ username: 'alice_teacher', email: 'alice@skillhood.app', fcm_token: 'fcm_alice' });
+
+    const bobRes = await request(app)
+      .post('/api/auth/register')
+      .set('Authorization', 'Bearer token-bob')
+      .send({ username: 'bob_learner', email: 'bob@skillhood.app', fcm_token: 'fcm_bob' });
+
+    await request(app)
+      .post('/api/auth/register')
+      .set('Authorization', 'Bearer token-charlie')
+      .send({ username: 'charlie_outsider', email: 'charlie@skillhood.app' });
+
+    const category = await SkillCategory.create({ name: 'Music', base_skill_value: 1.3 });
+    const listing = await SkillListing.create({
+      user_id: aliceRes.body.user._id,
+      category_id: category._id,
+      title: 'Live Guitar Lesson',
+      description: 'Interactive 1-on-1 beginner guitar coaching session.',
+      exchange_type: 'LIVE',
+      tier_level: 'BEGINNER',
+      is_active: true,
+    });
+
+    const slot = await AvailabilitySlot.create({
+      user_id: aliceRes.body.user._id,
+      start_time: new Date('2027-02-01T14:00:00.000Z'),
+      end_time: new Date('2027-02-01T15:00:00.000Z'),
+      is_booked: false,
+    });
+
+    return {
+      alice: aliceRes.body.user,
+      bob: bobRes.body.user,
+      listing,
+      slot,
+    };
+  }
+
+  test('LIVE-001, LIVE-002, NOTI-003: full booking -> dual confirmation -> atomic settlement (even if FCM fails)', async () => {
+    const { alice, bob, listing, slot } = await setupExchangeActors();
+
+    // Simulate FCM failure to verify NOTI-003 resilience
+    spies.pushSpy.mockRejectedValue(new Error('Invalid FCM registration token'));
+
+    // CRED-003: Calculate estimate < 100ms
+    const estRes = await request(app)
+      .post('/api/credits/calculate-estimate')
+      .set('Authorization', 'Bearer token-bob')
+      .send({ skill_id: listing._id.toString(), duration_minutes: 60 });
+    expect(estRes.status).toBe(200);
+    expect(estRes.body.calculation_ms).toBeLessThan(100);
+    const expectedAmount = estRes.body.breakdown.total_credits;
+
+    // Booking at unavailable time -> 409
+    const badBook = await request(app)
+      .post('/api/liveexchanges')
+      .set('Authorization', 'Bearer token-bob')
+      .send({
+        skill_id: listing._id.toString(),
+        scheduled_start: '2027-02-02T14:00:00.000Z',
+        duration_minutes: 60,
+      });
+    expect(badBook.status).toBe(409);
+
+    // Valid booking on Alice's open slot
+    const bookRes = await request(app)
+      .post('/api/liveexchanges')
+      .set('Authorization', 'Bearer token-bob')
+      .send({
+        skill_id: listing._id.toString(),
+        slot_id: slot._id.toString(),
+        scheduled_start: '2027-02-01T14:00:00.000Z',
+        duration_minutes: 60,
+      });
+    expect(bookRes.status).toBe(201);
+    const exchangeId = bookRes.body.live_session._id;
+
+    // Check escrow locked on Bob
+    const bobAfterBook = await User.findById(bob._id).lean();
+    expect(bobAfterBook?.wallet.available_balance).toBeCloseTo(100 - expectedAmount, 2);
+    expect(bobAfterBook?.wallet.escrow_balance).toBeCloseTo(expectedAmount, 2);
+
+    // Check notification stored despite FCM failure & test notifications endpoints
+    const aliceNotifs = await Notification.find({ user_id: alice._id }).lean();
+    expect(aliceNotifs.length).toBeGreaterThanOrEqual(1);
+
+    const notifListRes = await request(app)
+      .get('/api/users/notifications')
+      .set('Authorization', 'Bearer token-alice');
+    expect(notifListRes.status).toBe(200);
+    expect(notifListRes.body.unread_count).toBeGreaterThanOrEqual(1);
+
+    const readNotifRes = await request(app)
+      .put(`/api/users/notifications/${aliceNotifs[0]._id.toString()}/read`)
+      .set('Authorization', 'Bearer token-alice');
+    expect(readNotifRes.status).toBe(200);
+    expect(readNotifRes.body.notification.is_read).toBe(true);
+
+    // Participant can fetch session details
+    const getLiveRes = await request(app)
+      .get(`/api/liveexchanges/${exchangeId}`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(getLiveRes.status).toBe(200);
+    expect(getLiveRes.body.live_session.meeting_url).toContain('meet.skillhood.app');
+
+    // Outsider cannot read or confirm -> 403 (API-002, LIVE-002)
+    const outsiderRes = await request(app)
+      .post(`/api/liveexchanges/${exchangeId}/confirm`)
+      .set('Authorization', 'Bearer token-charlie');
+    expect(outsiderRes.status).toBe(403);
+
+    // First confirmation (learner) -> no credit transfer yet
+    const c1 = await request(app)
+      .post(`/api/liveexchanges/${exchangeId}/confirm`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(c1.status).toBe(200);
+    expect(c1.body.settled).toBe(false);
+
+    // Duplicate confirmation by learner -> 409
+    const dupConfirm = await request(app)
+      .post(`/api/liveexchanges/${exchangeId}/confirm`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(dupConfirm.status).toBe(409);
+
+    // Second confirmation (teacher) -> atomic settlement!
+    const c2 = await request(app)
+      .post(`/api/liveexchanges/${exchangeId}/confirm`)
+      .set('Authorization', 'Bearer token-alice');
+    expect(c2.status).toBe(200);
+    expect(c2.body.settled).toBe(true);
+    expect(c2.body.live_session.status).toBe('COMPLETED');
+
+    const [aliceAfter, bobAfter] = await Promise.all([
+      User.findById(alice._id).lean(),
+      User.findById(bob._id).lean(),
+    ]);
+
+    expect(bobAfter?.wallet.escrow_balance).toBe(0);
+    expect(aliceAfter?.wallet.available_balance).toBeCloseTo(100 + expectedAmount, 2);
+    // Conservation of credits: combined balance remains 200.00
+    expect(
+      (aliceAfter?.wallet.available_balance ?? 0) + (bobAfter?.wallet.available_balance ?? 0)
+    ).toBeCloseTo(200, 2);
+
+    // CRED-004: wallet & paginated transactions endpoints
+    const walletRes = await request(app)
+      .get('/api/credits/wallet')
+      .set('Authorization', 'Bearer token-alice');
+    expect(walletRes.status).toBe(200);
+    expect(walletRes.body.wallet.available_balance).toBeCloseTo(100 + expectedAmount, 2);
+
+    const txRes = await request(app)
+      .get('/api/credits/transactions?page=1&limit=10')
+      .set('Authorization', 'Bearer token-bob');
+    expect(txRes.status).toBe(200);
+    expect(txRes.body.total).toBe(1);
+    expect(txRes.body.transactions[0].factor_breakdown.total_credits).toBe(expectedAmount);
+
+    // Rate completed live session
+    const liveRateRes = await request(app)
+      .post('/api/ratings')
+      .set('Authorization', 'Bearer token-bob')
+      .send({ exchange_id: exchangeId, exchange_type: 'LIVE', rating: 5, feedback: 'Great session!' });
+    expect(liveRateRes.status).toBe(201);
+  });
+
+  test('LIVE-003: cancellation refunds escrow and frees slot; cancelling completed session fails', async () => {
+    const { bob, listing, slot } = await setupExchangeActors();
+
+    const bookRes = await request(app)
+      .post('/api/liveexchanges')
+      .set('Authorization', 'Bearer token-bob')
+      .send({
+        skill_id: listing._id.toString(),
+        slot_id: slot._id.toString(),
+        scheduled_start: '2027-02-01T14:00:00.000Z',
+        duration_minutes: 60,
+      });
+    const exchangeId = bookRes.body.live_session._id;
+
+    const cancelRes = await request(app)
+      .post(`/api/liveexchanges/${exchangeId}/cancel`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(cancelRes.status).toBe(200);
+    expect(cancelRes.body.live_session.status).toBe('CANCELLED');
+
+    const bobAfter = await User.findById(bob._id).lean();
+    expect(bobAfter?.wallet.available_balance).toBe(100);
+    expect(bobAfter?.wallet.escrow_balance).toBe(0);
+
+    const slotAfter = await AvailabilitySlot.findById(slot._id).lean();
+    expect(slotAfter?.is_booked).toBe(false);
+
+    // Cancel again -> 409
+    const cancelAgain = await request(app)
+      .post(`/api/liveexchanges/${exchangeId}/cancel`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(cancelAgain.status).toBe(409);
+  });
+
+  test('CRED-005: concurrent bookings cannot overdraw balance; mid-transfer rollback & retry idempotency hold', async () => {
+    const { alice, bob, listing } = await setupExchangeActors();
+
+    // Give Bob 10 credits (each session costs ~8.65, so two concurrent bookings ~17.30 > 10)
+    await User.findByIdAndUpdate(bob._id, { $set: { 'wallet.available_balance': 10 } });
+    await AvailabilitySlot.create({
+      user_id: alice._id,
+      start_time: new Date('2027-02-03T14:00:00.000Z'),
+      end_time: new Date('2027-02-03T15:00:00.000Z'),
+      is_booked: false,
+    });
+
+    // Each 60-min session costs ~17.29 credits (10 * 1.3 * 1.0 * 1.33 = 17.29).
+    // Two concurrent bookings would require ~34.58 > 20!
+    const [r1, r2] = await Promise.all([
+      request(app)
+        .post('/api/liveexchanges')
+        .set('Authorization', 'Bearer token-bob')
+        .send({
+          skill_id: listing._id.toString(),
+          scheduled_start: '2027-02-01T14:00:00.000Z',
+          duration_minutes: 60,
+        }),
+      request(app)
+        .post('/api/liveexchanges')
+        .set('Authorization', 'Bearer token-bob')
+        .send({
+          skill_id: listing._id.toString(),
+          scheduled_start: '2027-02-03T14:00:00.000Z',
+          duration_minutes: 60,
+        }),
+    ]);
+
+    const statuses = [r1.status, r2.status].sort();
+    expect(statuses).toEqual([201, 400]);
+
+    const bobAfterConcurrent = await User.findById(bob._id).lean();
+    expect(bobAfterConcurrent?.wallet.available_balance).toBeGreaterThanOrEqual(0);
+
+    // Mid-transfer failure rolls back cleanly
+    const succeeded = r1.status === 201 ? r1.body.live_session : r2.body.live_session;
+    await expect(
+      runInTransaction(async (session) => {
+        await CreditEngineService.executeTransfer({
+          referenceExchangeId: succeeded._id,
+          session,
+        });
+        throw new Error('Simulated crash before commit');
+      })
+    ).rejects.toThrow('Simulated crash before commit');
+
+    const txStillEscrowed = await Transaction.findOne({ reference_exchange_id: succeeded._id }).lean();
+    expect(txStillEscrowed?.status).toBe('ESCROWED');
+
+    // Execute transfer once, then retry -> idempotent, never transfers twice
+    await runInTransaction(async (session) => {
+      await CreditEngineService.executeTransfer({
+        referenceExchangeId: succeeded._id,
+        session,
+      });
+    });
+    const aliceAfterOnce = await User.findById(alice._id).lean();
+
+    await runInTransaction(async (session) => {
+      await CreditEngineService.executeTransfer({
+        referenceExchangeId: succeeded._id,
+        session,
+      });
+    });
+    const aliceAfterRetry = await User.findById(alice._id).lean();
+    expect(aliceAfterRetry?.wallet.available_balance).toBe(aliceAfterOnce?.wallet.available_balance);
+  });
+});

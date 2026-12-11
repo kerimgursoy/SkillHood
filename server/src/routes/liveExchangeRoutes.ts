@@ -1,0 +1,44 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { LiveExchangeController } from '../controllers/LiveExchangeController';
+import { checkParticipation } from '../middleware/checkParticipation';
+import { objectIdSchema, validateRequest } from '../middleware/validateRequest';
+import { verifyToken } from '../middleware/verifyToken';
+
+const router = Router();
+
+const bookSessionSchema = z.object({
+  skill_id: objectIdSchema,
+  provider_id: objectIdSchema.optional(),
+  slot_id: objectIdSchema.optional(),
+  scheduled_start: z.string().datetime({ offset: true }).or(z.string().datetime()),
+  duration_minutes: z.number().int().min(15).max(480).default(60),
+  idempotency_key: z.string().min(4).max(128).optional(),
+});
+
+const exchangeIdParams = z.object({ exchangeId: objectIdSchema });
+
+router.post('/', verifyToken, validateRequest({ body: bookSessionSchema }), LiveExchangeController.bookSession);
+router.get(
+  '/:exchangeId',
+  verifyToken,
+  validateRequest({ params: exchangeIdParams }),
+  checkParticipation('LIVE', 'exchangeId'),
+  LiveExchangeController.getSession
+);
+router.post(
+  '/:exchangeId/confirm',
+  verifyToken,
+  validateRequest({ params: exchangeIdParams }),
+  checkParticipation('LIVE', 'exchangeId'),
+  LiveExchangeController.confirmSession
+);
+router.post(
+  '/:exchangeId/cancel',
+  verifyToken,
+  validateRequest({ params: exchangeIdParams }),
+  checkParticipation('LIVE', 'exchangeId'),
+  LiveExchangeController.cancelSession
+);
+
+export default router;

@@ -1,0 +1,190 @@
+import { connectDatabase, disconnectDatabase } from './config/db';
+import {
+  AvailabilitySlot,
+  LiveSession,
+  Rating,
+  ServiceRequest,
+  SkillCategory,
+  SkillListing,
+  Transaction,
+  User,
+} from './models';
+
+export async function seedDatabase(): Promise<void> {
+  await Promise.all([
+    User.deleteMany({}),
+    SkillCategory.deleteMany({}),
+    SkillListing.deleteMany({}),
+    LiveSession.deleteMany({}),
+    ServiceRequest.deleteMany({}),
+    AvailabilitySlot.deleteMany({}),
+    Transaction.deleteMany({}),
+    Rating.deleteMany({}),
+  ]);
+
+  const categories = await SkillCategory.insertMany([
+    { name: 'Programming', base_skill_value: 1.6, description: 'Software & web dev' },
+    { name: 'Music', base_skill_value: 1.3, description: 'Instruments & theory' },
+    { name: 'Gardening', base_skill_value: 1.0, description: 'Plant care & pruning' },
+    { name: 'Design', base_skill_value: 1.4, description: 'UI/UX & graphics' },
+    { name: 'Language', base_skill_value: 1.2, description: 'Conversation & language coaching' },
+  ]);
+
+  const [progCat, musicCat, gardenCat, designCat] = categories;
+
+  const users = await User.insertMany([
+    {
+      firebase_uid: 'fb_u1',
+      username: 'demo_user',
+      email: 'demo@skillhood.app',
+      bio: 'CS student offering TypeScript mentoring and looking for guitar lessons.',
+      wallet: { available_balance: 100.0, escrow_balance: 0, lifetime_earned: 32.03 },
+      reputation_score: 4.6,
+      reputation_factor: 1.43,
+      is_active: true,
+    },
+    {
+      firebase_uid: 'fb_u2',
+      username: 'selin_k',
+      email: 'selin@skillhood.app',
+      bio: 'Classical guitarist & UI designer.',
+      wallet: { available_balance: 142.0, escrow_balance: 0, lifetime_earned: 142.0 },
+      reputation_score: 4.8,
+      reputation_factor: 1.47,
+      is_active: true,
+    },
+    {
+      firebase_uid: 'fb_u3',
+      username: 'mert_a',
+      email: 'mert@skillhood.app',
+      bio: 'Urban gardening and bicycle maintenance.',
+      wallet: { available_balance: 85.0, escrow_balance: 0, lifetime_earned: 85.0 },
+      reputation_score: 4.2,
+      reputation_factor: 1.36,
+      is_active: true,
+    },
+    {
+      firebase_uid: 'fb_zero',
+      username: 'zero_balance_user',
+      email: 'zero@skillhood.app',
+      bio: 'Test user with zero credits.',
+      wallet: { available_balance: 0, escrow_balance: 0, lifetime_earned: 0 },
+      reputation_score: 4.0,
+      reputation_factor: 1.33,
+      is_active: true,
+    },
+  ]);
+
+  const [demoUser, selin, mert] = users;
+
+  const listings = await SkillListing.insertMany([
+    {
+      user_id: selin._id,
+      category_id: musicCat._id,
+      title: 'Acoustic Guitar Fundamentals (1-on-1)',
+      description: 'Chords, rhythm patterns, and fingerpicking for beginners.',
+      exchange_type: 'LIVE',
+      tier_level: 'BEGINNER',
+      is_active: true,
+    },
+    {
+      user_id: mert._id,
+      category_id: gardenCat._id,
+      title: 'Balcony Herb Garden Setup',
+      description: 'Soil prep, potting, and seasonal care checklist delivered asynchronously.',
+      exchange_type: 'SERVICE',
+      tier_level: 'BEGINNER',
+      is_active: true,
+    },
+    {
+      user_id: selin._id,
+      category_id: designCat._id,
+      title: 'Mobile App Figma Audit',
+      description: 'Detailed WCAG 2.1 accessibility and UX review of up to 5 screens.',
+      exchange_type: 'SERVICE',
+      tier_level: 'ADVANCED',
+      is_active: true,
+    },
+    {
+      user_id: demoUser._id,
+      category_id: progCat._id,
+      title: 'TypeScript & React Native Architecture Review',
+      description: 'Interactive debugging and modular architecture coaching.',
+      exchange_type: 'LIVE',
+      tier_level: 'INTERMEDIATE',
+      is_active: true,
+    },
+  ]);
+
+  const now = Date.now();
+  await AvailabilitySlot.insertMany([
+    {
+      user_id: selin._id,
+      start_time: new Date(now + 24 * 3600 * 1000),
+      end_time: new Date(now + 25 * 3600 * 1000),
+      is_booked: false,
+    },
+    {
+      user_id: demoUser._id,
+      start_time: new Date(now + 48 * 3600 * 1000),
+      end_time: new Date(now + 49 * 3600 * 1000),
+      is_booked: false,
+    },
+  ]);
+
+  const pastSession = await LiveSession.create({
+    skill_id: listings[3]._id,
+    teacher_id: demoUser._id,
+    learner_id: mert._id,
+    scheduled_start: new Date(now - 5 * 24 * 3600 * 1000),
+    duration_minutes: 60,
+    agreed_credits: 32.03,
+    factor_breakdown: {
+      base_rate: 10,
+      skill_value: 1.6,
+      demand_factor: 1.4,
+      reputation_factor: 1.43,
+      total_credits: 32.03,
+    },
+    is_confirmed_by_teacher: true,
+    is_confirmed_by_learner: true,
+    status: 'COMPLETED',
+    meeting_url: 'https://meet.skillhood.app/seed-1',
+  });
+
+  await Transaction.create({
+    sender_id: mert._id,
+    receiver_id: demoUser._id,
+    exchange_type: 'LIVE',
+    reference_exchange_id: pastSession._id,
+    amount: 32.03,
+    factor_breakdown: pastSession.factor_breakdown,
+    idempotency_key: `seed_${pastSession._id.toString()}`,
+    status: 'COMPLETED',
+  });
+
+  await Rating.create({
+    rater_id: mert._id,
+    ratee_id: demoUser._id,
+    exchange_type: 'LIVE',
+    exchange_id: pastSession._id,
+    score: 5,
+    tags: ['Clear explanations', 'Patient'],
+    decay_weight: 0.93,
+    feedback: 'Clear explanations and very patient.',
+    created_at: new Date(now - 5 * 24 * 3600 * 1000),
+  });
+}
+
+if (require.main === module) {
+  connectDatabase()
+    .then(() => seedDatabase())
+    .then(() => {
+      console.log('Seeded SkillHood database successfully.');
+      return disconnectDatabase();
+    })
+    .catch((err) => {
+      console.error('Seed failed:', err);
+      process.exit(1);
+    });
+}
