@@ -17,21 +17,32 @@ import { colors, radius, spacing } from '../theme/theme';
 
 const DEMAND_PRESETS = [0.7, 1.0, 1.4, 2.0, 3.0]; // 3.0 -> tavan 2.5'e sıkıştırılır
 const TIERS: SkillTier[] = ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'];
-// Real MongoDB ids are 24 hex characters; mock users ('u1', 'u2'...) are not.
-const isRealId = (id: string) => /^[a-f0-9]{24}$/.test(id);
 
 export const WalletScreen: React.FC = () => {
-  const { currentUser, users, categories, transactions, walletLoading, walletError, refreshWallet } =
-    useApp();
+  const {
+    currentUser,
+    users,
+    listings,
+    categories,
+    transactions,
+    walletLoading,
+    walletError,
+    refreshWallet,
+  } = useApp();
   const [selectedCategoryId, setSelectedCategoryId] = useState(categories[0]?._id ?? '');
   const [selectedProviderId, setSelectedProviderId] = useState('');
   const [selectedTier, setSelectedTier] = useState<SkillTier>('BEGINNER');
   const [demandOverride, setDemandOverride] = useState<number | null>(null);
 
-  // Simulator only offers real accounts (marketplace providers + you), not leftover mock users.
-  const providers = useMemo(() => users.filter((u) => isRealId(u._id) && u.is_active), [users]);
+  // Simulator offers people who own an active listing (plus you): their real reputation factor
+  // arrives with the listing. People known only from transactions would show a default 1.0.
+  const providers = useMemo(() => {
+    const owners = new Set(listings.filter((l) => l.is_active).map((l) => l.user_id));
+    if (currentUser) owners.add(currentUser._id);
+    return users.filter((u) => owners.has(u._id) && u.is_active);
+  }, [users, listings, currentUser]);
 
-  // When real categories/providers arrive, drop selections that point at old mock ids.
+  // When categories/providers (re)load, drop selections that no longer exist.
   useEffect(() => {
     if (categories.length && !categories.some((c) => c._id === selectedCategoryId)) {
       setSelectedCategoryId(categories[0]._id);

@@ -234,7 +234,7 @@ export const CreateListingModal: React.FC<CreateModalProps> = ({
   const [categoryId, setCategoryId] = useState(categories[0]?._id ?? '');
 
   // The category list is replaced when real data arrives from the backend. If the
-  // remembered id no longer exists (e.g. an old mock id), fall back to the first real one.
+  // remembered id no longer exists, fall back to the first one.
   useEffect(() => {
     if (categories.length > 0 && !categories.some((c) => c._id === categoryId)) {
       setCategoryId(categories[0]._id);

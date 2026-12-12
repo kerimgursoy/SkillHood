@@ -10,20 +10,7 @@ import {
 import { auth } from '../config/firebase';
 import { ApiError, apiRequest } from '../api/client';
 import {
-  INITIAL_CATEGORIES,
-  INITIAL_LISTINGS,
-  INITIAL_LIVE_SESSIONS,
-  INITIAL_RATINGS,
-  INITIAL_SERVICE_REQUESTS,
-  INITIAL_SLOTS,
-  INITIAL_TRANSACTIONS,
-  INITIAL_USERS,
-} from '../data/mockData';
-import {
-  calculateAgedScore,
   calculateCreditValuation,
-  computeAgingWeight,
-  computeReputationFactor,
 } from '../engine/creditReputation';
 import {
   AvailabilitySlot,
@@ -51,18 +38,6 @@ export interface CreateListingInput {
   category_id: string;
   exchange_type: ExchangeType;
   tier_level: SkillTier;
-}
-
-export interface UserDataExport {
-  exported_at: string;
-  standard: 'GDPR Art. 20 / KVKK';
-  user: User;
-  listings: SkillListing[];
-  live_sessions: LiveSession[];
-  service_requests: ServiceRequest[];
-  transactions: Transaction[];
-  ratings: Rating[];
-  availability_slots: AvailabilitySlot[];
 }
 
 // Shape of the user object the backend sends back (MongoDB document)
@@ -375,14 +350,13 @@ interface AppContextValue {
   deleteAccount: () => Promise<ActionResult>;
 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
 
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [users, setUsers] = useState<User[]>(INITIAL_USERS);
+  const [users, setUsers] = useState<User[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
-  const [categories, setCategories] = useState<SkillCategory[]>(INITIAL_CATEGORIES);
+  const [categories, setCategories] = useState<SkillCategory[]>([]);
   // Prices calculated by the backend, keyed by listing _id. These are what the server will charge.
   const [listingValuations, setListingValuations] = useState<Record<string, ValuationBreakdown>>({});
   const [marketplaceLoading, setMarketplaceLoading] = useState(false);
@@ -399,12 +373,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [exchangesLoading, setExchangesLoading] = useState(false);
   const [exchangesError, setExchangesError] = useState<string | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
-  const [listings, setListings] = useState<SkillListing[]>(INITIAL_LISTINGS);
-  const [liveSessions, setLiveSessions] = useState<LiveSession[]>(INITIAL_LIVE_SESSIONS);
-  const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>(INITIAL_SERVICE_REQUESTS);
-  const [slots, setSlots] = useState<AvailabilitySlot[]>(INITIAL_SLOTS);
-  const [transactions, setTransactions] = useState<Transaction[]>(INITIAL_TRANSACTIONS);
-  const [ratings, setRatings] = useState<Rating[]>(INITIAL_RATINGS);
+  const [listings, setListings] = useState<SkillListing[]>([]);
+  const [liveSessions, setLiveSessions] = useState<LiveSession[]>([]);
+  const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
+  const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [ratings, setRatings] = useState<Rating[]>([]);
 
   const currentUser = users.find((u) => u._id === currentUserId) ?? null;
 
@@ -622,6 +596,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  // Signed out (logout, account deletion, expired session): forget the previous user's data,
+  // so the next person on this device never sees it, not even for a moment.
+  useEffect(() => {
+    if (currentUserId) return;
+    setUsers([]);
+    setListings([]);
+    setListingValuations({});
+    setLiveSessions([]);
+    setServiceRequests([]);
+    setSlots([]);
+    setTransactions([]);
+    setRatings([]);
+    setMarketplaceError(null);
+    setWalletError(null);
+    setScheduleError(null);
+    setExchangesError(null);
+  }, [currentUserId]);
+
   // Load real listings, wallet, schedule and exchanges as soon as someone is signed in.
   useEffect(() => {
     if (currentUserId) {
@@ -734,75 +726,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       category?.base_skill_value ?? 1.0,
       category?.demand_factor ?? 1.0,
       provider?.reputation_factor ?? 1.0
-    );
-  };
-
-  const escrowUserCredits = (userId: string, amount: number) => {
-    setUsers((prev) =>
-      prev.map((u) =>
-        u._id === userId
-          ? {
-              ...u,
-              wallet: {
-                available_balance: round2(u.wallet.available_balance - amount),
-                escrow_balance: round2(u.wallet.escrow_balance + amount),
-              },
-            }
-          : u
-      )
-    );
-  };
-
-  const settleEscrowCredits = (senderId: string, receiverId: string, amount: number) => {
-    setUsers((prev) =>
-      prev.map((u) => {
-        if (u._id === senderId) {
-          return {
-            ...u,
-            wallet: {
-              ...u.wallet,
-              escrow_balance: round2(Math.max(0, u.wallet.escrow_balance - amount)),
-            },
-          };
-        }
-        if (u._id === receiverId) {
-          return {
-            ...u,
-            wallet: {
-              ...u.wallet,
-              available_balance: round2(u.wallet.available_balance + amount),
-            },
-          };
-        }
-        return u;
-      })
-    );
-  };
-
-  const refundEscrowCredits = (senderId: string, amount: number) => {
-    setUsers((prev) =>
-      prev.map((u) =>
-        u._id === senderId
-          ? {
-              ...u,
-              wallet: {
-                available_balance: round2(u.wallet.available_balance + amount),
-                escrow_balance: round2(Math.max(0, u.wallet.escrow_balance - amount)),
-              },
-            }
-          : u
-      )
-    );
-  };
-
-  const markTransactionStatus = (
-    referenceExchangeId: string,
-    status: Transaction['status']
-  ) => {
-    setTransactions((prev) =>
-      prev.map((tx) =>
-        tx.reference_exchange_id === referenceExchangeId ? { ...tx, status } : tx
-      )
     );
   };
 
@@ -1200,7 +1123,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteAccount = async (): Promise<ActionResult> => {
     if (!currentUser) return { ok: false, error: 'You must be signed in.' };
-    const uid = currentUser._id;
 
     // Backend does the real work in one MongoDB transaction: cancels open sessions and
     // refunds escrow, unlists skills, anonymizes the profile, then disables the Firebase login.
@@ -1211,20 +1133,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, error: authErrorMessage(err) };
     }
 
-    setListings((prev) => prev.map((l) => (l.user_id === uid ? { ...l, is_active: false } : l)));
-    setUsers((prev) =>
-      prev.map((u) =>
-        u._id === uid
-          ? {
-              ...u,
-              username: `deleted_${u._id.slice(-4)}`,
-              email: `redacted_${u._id}@skillhood.invalid`,
-              bio: undefined,
-              is_active: false,
-            }
-          : u
-      )
-    );
     await signOut(auth).catch(() => {});
     setCurrentUserId(null);
     return { ok: true };
