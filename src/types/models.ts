@@ -94,7 +94,7 @@ export interface Transaction {
   amount: number;
   factor_breakdown: ValuationBreakdown;
   idempotency_key: string;
-  status: 'COMPLETED' | 'ESCROWED' | 'REFUNDED';
+  status: 'COMPLETED' | 'ESCROWED' | 'REFUNDED' | 'DISPUTED';
   created_at: string;
 }
 

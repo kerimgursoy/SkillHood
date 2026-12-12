@@ -144,6 +144,32 @@ const mapApiListing = (l: ApiListing): SkillListing => ({
   created_at: l.created_at ?? new Date().toISOString(),
 });
 
+interface ApiTransaction {
+  _id: string;
+  sender_id: { _id: string; username?: string } | string | null;
+  receiver_id: { _id: string; username?: string } | string | null;
+  exchange_type: ExchangeType;
+  reference_exchange_id: string;
+  amount: number;
+  factor_breakdown: ValuationBreakdown;
+  idempotency_key: string;
+  status: Transaction['status'];
+  created_at: string;
+}
+
+const mapApiTransaction = (t: ApiTransaction): Transaction => ({
+  _id: String(t._id),
+  sender_id: refId(t.sender_id),
+  receiver_id: refId(t.receiver_id),
+  exchange_type: t.exchange_type,
+  reference_exchange_id: String(t.reference_exchange_id),
+  amount: t.amount,
+  factor_breakdown: t.factor_breakdown,
+  idempotency_key: t.idempotency_key,
+  status: t.status,
+  created_at: t.created_at,
+});
+
 const WRONG_PASSWORD_CODES = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'];
 
 // Turn Firebase error codes into messages a user understands
@@ -174,6 +200,10 @@ interface AppContextValue {
   marketplaceLoading: boolean;
   marketplaceError: string | null;
   refreshMarketplace: () => Promise<void>;
+  walletLoading: boolean;
+  walletError: string | null;
+  /** Reload balance + ledger from the backend */
+  refreshWallet: () => Promise<void>;
   users: User[];
   categories: SkillCategory[];
   listings: SkillListing[];
@@ -225,6 +255,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [listingValuations, setListingValuations] = useState<Record<string, ValuationBreakdown>>({});
   const [marketplaceLoading, setMarketplaceLoading] = useState(false);
   const [marketplaceError, setMarketplaceError] = useState<string | null>(null);
+  const [walletLoading, setWalletLoading] = useState(false);
+  const [walletError, setWalletError] = useState<string | null>(null);
   const [listings, setListings] = useState<SkillListing[]>(INITIAL_LISTINGS);
   const [liveSessions, setLiveSessions] = useState<LiveSession[]>(INITIAL_LIVE_SESSIONS);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>(INITIAL_SERVICE_REQUESTS);
@@ -328,9 +360,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Load real listings as soon as someone is signed in.
+  const refreshWallet = async (): Promise<void> => {
+    if (!currentUserId) return;
+    setWalletLoading(true);
+    setWalletError(null);
+    try {
+      const [walletData, txData] = await Promise.all([
+        apiRequest<{ wallet: { available_balance: number; escrow_balance: number } }>('/credits/wallet'),
+        apiRequest<{ transactions: ApiTransaction[] }>('/credits/transactions?limit=100'),
+      ]);
+
+      // Usernames arrive inside each transaction (populate); remember them for the "@a -> @b" line.
+      const people = new Map<string, User>();
+      for (const t of txData.transactions) {
+        for (const ref of [t.sender_id, t.receiver_id]) {
+          if (ref && typeof ref === 'object' && ref.username) {
+            people.set(String(ref._id), mapApiUser({ _id: ref._id, username: ref.username, firebase_uid: '', email: '' }));
+          }
+        }
+      }
+
+      setUsers((prev) => {
+        const known = new Set(prev.map((u) => u._id));
+        const updated = prev.map((u) =>
+          u._id === currentUserId
+            ? {
+                ...u,
+                wallet: {
+                  available_balance: walletData.wallet.available_balance,
+                  escrow_balance: walletData.wallet.escrow_balance,
+                },
+              }
+            : u
+        );
+        return [...updated, ...[...people.values()].filter((p) => !known.has(p._id))];
+      });
+      setTransactions(txData.transactions.map(mapApiTransaction));
+    } catch (err) {
+      setWalletError(err instanceof Error ? err.message : 'Could not load wallet.');
+    } finally {
+      setWalletLoading(false);
+    }
+  };
+
+  // Load real listings and wallet as soon as someone is signed in.
   useEffect(() => {
-    if (currentUserId) refreshMarketplace();
+    if (currentUserId) {
+      refreshMarketplace();
+      refreshWallet();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUserId]);
 
@@ -926,6 +1004,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         marketplaceLoading,
         marketplaceError,
         refreshMarketplace,
+        walletLoading,
+        walletError,
+        refreshWallet,
         users,
         categories,
         listings,

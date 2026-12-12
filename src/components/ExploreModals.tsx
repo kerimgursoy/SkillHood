@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { useApp } from '../context/AppContext';
-import { calculateCreditValuation } from '../engine/creditReputation';
+import { calculateCreditValuation, getTierMultiplier } from '../engine/creditReputation';
 import { ExchangeType, SkillListing, SkillTier } from '../types/models';
 import { colors, radius, spacing } from '../theme/theme';
 import { ValuationBreakdownCard } from './ValuationBreakdownCard';
@@ -183,9 +183,11 @@ export const CreateListingModal: React.FC<CreateModalProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const selectedCategory = categories.find((c) => c._id === categoryId) ?? categories[0];
+  // Demand is computed by the server from live activity after publishing,
+  // so the preview assumes neutral demand (1.0). Tier is included like on the server.
   const preview = calculateCreditValuation(
-    selectedCategory?.base_skill_value ?? 1.0,
-    selectedCategory?.demand_factor ?? 1.0,
+    (selectedCategory?.base_skill_value ?? 1.0) * getTierMultiplier(tierLevel),
+    1.0,
     currentUser?.reputation_factor ?? 1.0
   );
 
@@ -279,7 +281,7 @@ export const CreateListingModal: React.FC<CreateModalProps> = ({
               ))}
             </View>
 
-            <ValuationBreakdownCard breakdown={preview} title="Estimated Earnings Preview" />
+            <ValuationBreakdownCard breakdown={preview} title="Estimated Earnings Preview (at demand 1.0)" />
 
             {error && <Text style={styles.error}>{error}</Text>}
 

@@ -1,37 +1,59 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { useApp } from '../context/AppContext';
-import { calculateCreditValuation } from '../engine/creditReputation';
+import { calculateCreditValuation, getTierMultiplier } from '../engine/creditReputation';
 import { ValuationBreakdownCard } from '../components/ValuationBreakdownCard';
-import { Transaction } from '../types/models';
+import { SkillTier, Transaction } from '../types/models';
 import { colors, radius, spacing } from '../theme/theme';
 
 const DEMAND_PRESETS = [0.7, 1.0, 1.4, 2.0, 3.0]; // 3.0 -> tavan 2.5'e sıkıştırılır
+const TIERS: SkillTier[] = ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'];
+// Real MongoDB ids are 24 hex characters; mock users ('u1', 'u2'...) are not.
+const isRealId = (id: string) => /^[a-f0-9]{24}$/.test(id);
 
 export const WalletScreen: React.FC = () => {
-  const { currentUser, users, categories, transactions } = useApp();
-  const [selectedCategoryId, setSelectedCategoryId] = useState(categories[0]?._id ?? 'c1');
-  const [selectedProviderId, setSelectedProviderId] = useState(users[1]?._id ?? 'u2');
+  const { currentUser, users, categories, transactions, walletLoading, walletError, refreshWallet } =
+    useApp();
+  const [selectedCategoryId, setSelectedCategoryId] = useState(categories[0]?._id ?? '');
+  const [selectedProviderId, setSelectedProviderId] = useState('');
+  const [selectedTier, setSelectedTier] = useState<SkillTier>('BEGINNER');
   const [demandOverride, setDemandOverride] = useState<number | null>(null);
 
-  const selectedCategory = categories.find((c) => c._id === selectedCategoryId) ?? categories[0];
-  const selectedProvider = users.find((u) => u._id === selectedProviderId) ?? users[0];
+  // Simulator only offers real accounts (marketplace providers + you), not leftover mock users.
+  const providers = useMemo(() => users.filter((u) => isRealId(u._id) && u.is_active), [users]);
 
+  // When real categories/providers arrive, drop selections that point at old mock ids.
+  useEffect(() => {
+    if (categories.length && !categories.some((c) => c._id === selectedCategoryId)) {
+      setSelectedCategoryId(categories[0]._id);
+    }
+  }, [categories, selectedCategoryId]);
+  useEffect(() => {
+    if (providers.length && !providers.some((u) => u._id === selectedProviderId)) {
+      setSelectedProviderId(providers[0]._id);
+    }
+  }, [providers, selectedProviderId]);
+
+  const selectedCategory = categories.find((c) => c._id === selectedCategoryId) ?? categories[0];
+  const selectedProvider = providers.find((u) => u._id === selectedProviderId) ?? providers[0];
+
+  // Same formula as the server: BaseRate x (SkillValue x Tier) x Demand x Reputation
   const simBreakdown = useMemo(
     () =>
       calculateCreditValuation(
-        selectedCategory?.base_skill_value ?? 1.0,
+        (selectedCategory?.base_skill_value ?? 1.0) * getTierMultiplier(selectedTier),
         demandOverride ?? selectedCategory?.demand_factor ?? 1.0,
         selectedProvider?.reputation_factor ?? 1.0
       ),
-    [selectedCategory, selectedProvider, demandOverride]
+    [selectedCategory, selectedProvider, selectedTier, demandOverride]
   );
 
   const userTransactions = useMemo(() => {
@@ -65,7 +87,17 @@ export const WalletScreen: React.FC = () => {
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      refreshControl={<RefreshControl refreshing={walletLoading} onRefresh={refreshWallet} />}
+    >
+      {walletError && (
+        <Pressable style={styles.errorBox} onPress={refreshWallet}>
+          <Text style={styles.errorText}>{walletError}</Text>
+          <Text style={styles.errorText}>Tap to retry</Text>
+        </Pressable>
+      )}
       <View style={styles.balanceGrid}>
         <View style={styles.balanceCard}>
           <Text style={styles.balanceLabel}>Available</Text>
@@ -83,7 +115,7 @@ export const WalletScreen: React.FC = () => {
 
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Credit Engine Simulator</Text>
-        <Text style={styles.hint}>Select category, provider reputation, and demand:</Text>
+        <Text style={styles.hint}>Select category, tier, provider reputation, and demand:</Text>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow}>
           {categories.map((c) => (
@@ -103,7 +135,21 @@ export const WalletScreen: React.FC = () => {
         </ScrollView>
 
         <View style={styles.pillRow}>
-          {users.map((u) => (
+          {TIERS.map((t) => (
+            <Pressable
+              key={t}
+              style={[styles.pill, selectedTier === t && styles.pillActive]}
+              onPress={() => setSelectedTier(t)}
+            >
+              <Text style={[styles.pillText, selectedTier === t && styles.pillTextActive]}>
+                {t} (x{getTierMultiplier(t)})
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
+        <View style={styles.pillRow}>
+          {providers.map((u) => (
             <Pressable
               key={u._id}
               style={[styles.pill, selectedProviderId === u._id && styles.pillActive]}
@@ -153,6 +199,8 @@ export const WalletScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
+  errorBox: { backgroundColor: '#FEE2E2', borderRadius: radius.sm, padding: spacing.md, gap: 4 },
+  errorText: { color: colors.danger, fontSize: 13, fontWeight: '600' },
   content: { padding: spacing.md, gap: spacing.lg },
   balanceGrid: { flexDirection: 'row', gap: spacing.sm },
   balanceCard: {

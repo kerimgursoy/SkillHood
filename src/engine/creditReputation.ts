@@ -1,4 +1,4 @@
-import { Rating, ValuationBreakdown } from '../types/models';
+import { Rating, SkillTier, ValuationBreakdown } from '../types/models';
 
 export const ENGINE_CONSTANTS = {
   BASE_RATE: 10.0,
@@ -8,6 +8,15 @@ export const ENGINE_CONSTANTS = {
   REP_FLOOR: 0.8,
   DECAY_LAMBDA: 0.015,
 };
+
+// Must stay identical to TIER_MULTIPLIERS in server/src/services/CreditEngineService.ts
+export const TIER_MULTIPLIERS: Record<SkillTier, number> = {
+  BEGINNER: 1.0,
+  INTERMEDIATE: 1.25,
+  ADVANCED: 1.5,
+};
+
+export const getTierMultiplier = (tier: SkillTier): number => TIER_MULTIPLIERS[tier] ?? 1.0;
 
 const clamp = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, value));
@@ -59,11 +68,14 @@ export function calculateCreditValuation(
   const reputation_factor = round2(
     clamp(rawReputationFactor, ENGINE_CONSTANTS.REP_FLOOR, ENGINE_CONSTANTS.REP_CEILING)
   );
-  const total_credits = round2(base_rate * skillValue * demand_factor * reputation_factor);
+  // Round skill value BEFORE multiplying, exactly like the server does; otherwise
+  // e.g. 1.3 x 1.25 = 1.625 vs 1.63 gives a total that is off by a few hundredths.
+  const skill_value = round2(skillValue);
+  const total_credits = round2(base_rate * skill_value * demand_factor * reputation_factor);
 
   return {
     base_rate,
-    skill_value: round2(skillValue),
+    skill_value,
     demand_factor,
     reputation_factor,
     total_credits,
