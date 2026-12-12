@@ -8,11 +8,16 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useApp } from '../context/AppContext';
+import { slotDurationMinutes, useApp } from '../context/AppContext';
 import { calculateCreditValuation, getTierMultiplier } from '../engine/creditReputation';
-import { ExchangeType, SkillListing, SkillTier } from '../types/models';
+import { ExchangeType, SkillListing, SkillTier, ValuationBreakdown } from '../types/models';
 import { colors, radius, spacing } from '../theme/theme';
 import { ValuationBreakdownCard } from './ValuationBreakdownCard';
+
+const newIdempotencyKey = () => `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+/** Default service deadline: one week from today, as YYYY-MM-DD. */
+const defaultDeadline = () => new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
 
 interface DetailModalProps {
   listing: SkillListing | null;
@@ -33,33 +38,75 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
     getListingValuation,
     bookLiveSession,
     createServiceRequest,
+    fetchProviderSlots,
+    getPriceEstimate,
   } = useApp();
 
   const [selectedSlotId, setSelectedSlotId] = useState<string>('');
   const [taskNotes, setTaskNotes] = useState('');
-  const [deadline, setDeadline] = useState('2026-12-20');
+  const [deadline, setDeadline] = useState(defaultDeadline);
   const [error, setError] = useState<string | null>(null);
+  const [slotsLoading, setSlotsLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [estimate, setEstimate] = useState<ValuationBreakdown | null>(null);
+  // One key per time the modal opens: a double tap or retry re-sends the SAME key, so the
+  // server returns the first booking instead of creating (and charging for) a second one.
+  const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
 
   useEffect(() => {
     setError(null);
     setTaskNotes('');
     setSelectedSlotId('');
+    setEstimate(null);
+    setDeadline(defaultDeadline());
+    setIdempotencyKey(newIdempotencyKey());
+    if (listing && listing.exchange_type === 'LIVE' && listing.user_id !== currentUser?._id) {
+      setSlotsLoading(true);
+      fetchProviderSlots(listing.user_id).then((res) => {
+        setSlotsLoading(false);
+        if (!res.ok) setError(res.error ?? 'Could not load time slots.');
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listing]);
+
+  // Selected slot length decides the price, so ask the server for the exact amount.
+  useEffect(() => {
+    if (!listing || !selectedSlotId) {
+      setEstimate(null);
+      return;
+    }
+    const slot = slots.find((s) => s._id === selectedSlotId);
+    if (!slot) return;
+    let cancelled = false;
+    getPriceEstimate(listing._id, slotDurationMinutes(slot)).then((b) => {
+      if (!cancelled) setEstimate(b);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listing, selectedSlotId]);
 
   if (!listing) return null;
 
   const provider = users.find((u) => u._id === listing.user_id);
   const category = categories.find((c) => c._id === listing.category_id);
-  const breakdown = getListingValuation(listing);
+  const breakdown = estimate ?? getListingValuation(listing);
   const isOwn = currentUser?._id === listing.user_id;
-  const openSlots = slots.filter((s) => s.user_id === listing.user_id && !s.is_booked);
+  const openSlots = slots
+    .filter((s) => s.user_id === listing.user_id && !s.is_booked)
+    .sort((a, b) => a.start_time.localeCompare(b.start_time));
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
+    if (submitting) return;
     setError(null);
+    setSubmitting(true);
     const result =
       listing.exchange_type === 'LIVE'
-        ? bookLiveSession(listing._id, selectedSlotId)
-        : createServiceRequest(listing._id, taskNotes, `${deadline}T18:00:00Z`);
+        ? await bookLiveSession(listing._id, selectedSlotId, idempotencyKey)
+        : await createServiceRequest(listing._id, taskNotes, `${deadline.trim()}T18:00:00Z`, idempotencyKey);
+    setSubmitting(false);
 
     if (!result.ok) {
       setError(result.error ?? 'Operation failed.');
@@ -88,12 +135,17 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
             </Text>
             <Text style={styles.body}>{listing.description}</Text>
 
-            <ValuationBreakdownCard breakdown={breakdown} />
+            <ValuationBreakdownCard
+              breakdown={breakdown}
+              title={estimate ? 'Exact price for the selected slot' : undefined}
+            />
 
             {!isOwn && listing.exchange_type === 'LIVE' && (
               <View style={styles.section}>
                 <Text style={styles.sectionTitle}>Select Available Time Slot</Text>
-                {openSlots.length === 0 ? (
+                {slotsLoading ? (
+                  <Text style={styles.emptyText}>Loading time slots...</Text>
+                ) : openSlots.length === 0 ? (
                   <Text style={styles.emptyText}>No open slots published by this provider.</Text>
                 ) : (
                   openSlots.map((slot) => {
@@ -139,9 +191,13 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
                 <Text style={styles.secondaryBtnText}>Close</Text>
               </Pressable>
               {!isOwn && (
-                <Pressable style={styles.primaryBtn} onPress={handleConfirm}>
+                <Pressable style={styles.primaryBtn} onPress={handleConfirm} disabled={submitting}>
                   <Text style={styles.primaryBtnText}>
-                    {listing.exchange_type === 'LIVE' ? 'Confirm & Escrow' : 'Request Service'}
+                    {submitting
+                      ? 'Locking credits...'
+                      : listing.exchange_type === 'LIVE'
+                        ? 'Confirm & Escrow'
+                        : 'Request Service'}
                   </Text>
                 </Pressable>
               )}

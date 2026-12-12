@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   FlatList,
   Pressable,
@@ -41,6 +42,14 @@ export const WalletScreen: React.FC = () => {
       setSelectedProviderId(providers[0]._id);
     }
   }, [providers, selectedProviderId]);
+
+  // Reload balance + ledger every time this tab is opened, so it never shows stale numbers.
+  useFocusEffect(
+    useCallback(() => {
+      refreshWallet();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [])
+  );
 
   const selectedCategory = categories.find((c) => c._id === selectedCategoryId) ?? categories[0];
   const selectedProvider = providers.find((u) => u._id === selectedProviderId) ?? providers[0];

@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { createApp } from '../../src/app';
 import { SkillCategory, SkillListing, Transaction, User } from '../../src/models';
-import { clearTestDb, mockFirebaseService, setupTestDb, teardownTestDb } from './setup';
+import { clearTestDb, mockFirebaseService, setupTestDb, teardownTestDb, futureIso } from './setup';
 
 const app = createApp();
 
@@ -189,6 +189,41 @@ describe('Integration: Service Exchanges & Ratings (SERV-001..005, REPU-001..003
     const bobDb = await User.findById(bob._id).lean();
     expect(aliceDb?.wallet.available_balance).toBeGreaterThan(100);
     expect(bobDb?.wallet.escrow_balance).toBe(0);
+  });
+
+  test('SERV-006: same idempotency key twice -> one request, charged once; past deadline rejected', async () => {
+    const { bob, listing } = await setupServiceListing();
+    const body = {
+      skill_id: listing._id.toString(),
+      description: 'Please review the checkout flow for usability issues.',
+      duration_minutes: 60,
+      idempotency_key: 'req_double_tap_1',
+    };
+
+    const first = await request(app).post('/api/serviceexchanges').set('Authorization', 'Bearer token-bob').send(body);
+    expect(first.status).toBe(201);
+    const second = await request(app).post('/api/serviceexchanges').set('Authorization', 'Bearer token-bob').send(body);
+    expect(second.status).toBe(200);
+    expect(second.body.replayed).toBe(true);
+    expect(second.body.service_request._id).toBe(first.body.service_request._id);
+
+    const txCount = await Transaction.countDocuments({ sender_id: bob._id });
+    expect(txCount).toBe(1);
+    const bobAfter = await User.findById(bob._id).lean();
+    expect(bobAfter?.wallet.available_balance).toBeCloseTo(100 - first.body.valuation.total_credits, 2);
+
+    // Another user re-using someone else's key -> 409, nothing created
+    const stolenKey = await request(app)
+      .post('/api/serviceexchanges')
+      .set('Authorization', 'Bearer token-charlie')
+      .send(body);
+    expect(stolenKey.status).toBe(409);
+
+    const pastDeadline = await request(app)
+      .post('/api/serviceexchanges')
+      .set('Authorization', 'Bearer token-bob')
+      .send({ ...body, idempotency_key: 'req_past_1', deadline: futureIso(-60, '18:00') });
+    expect(pastDeadline.status).toBe(400);
   });
 
   test('SERV-005: raising a dispute freezes escrowed credits and blocks sign-off', async () => {

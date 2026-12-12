@@ -28,6 +28,16 @@ export class LiveExchangeController {
         idempotency_key?: string;
       };
 
+      // Retry of a request that already succeeded -> return the original booking, don't book twice.
+      const replayId = await CreditEngineService.findReplay(idempotency_key, learnerId);
+      if (replayId) {
+        const original = await LiveSession.findById(replayId).lean();
+        if (original) {
+          res.status(200).json({ live_session: original, valuation: original.factor_breakdown, replayed: true });
+          return;
+        }
+      }
+
       const listing = await SkillListing.findById(skill_id).lean();
       if (!listing || !listing.is_active || listing.exchange_type !== 'LIVE') {
         throw new NotFoundError('Active LIVE skill listing not found.');

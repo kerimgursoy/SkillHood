@@ -58,6 +58,22 @@ export class ServiceExchangeController {
         idempotency_key?: string;
       };
 
+      // Retry of a request that already succeeded -> return the original, don't charge twice.
+      const replayId = await CreditEngineService.findReplay(idempotency_key, requesterId);
+      if (replayId) {
+        const original = await ServiceRequest.findById(replayId).lean();
+        if (original) {
+          res
+            .status(200)
+            .json({ service_request: original, valuation: original.factor_breakdown, replayed: true });
+          return;
+        }
+      }
+
+      if (deadline && new Date(deadline).getTime() <= Date.now()) {
+        throw new BadRequestError('The deadline must be in the future.');
+      }
+
       const listing = await SkillListing.findById(skill_id).lean();
       if (!listing || !listing.is_active || listing.exchange_type !== 'SERVICE') {
         throw new NotFoundError('Active SERVICE skill listing not found.');

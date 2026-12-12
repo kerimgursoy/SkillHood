@@ -169,8 +169,44 @@ export class CreditEngineService {
 
     const existingTx = await Transaction.findOne({ idempotency_key: idempotencyKey }).session(session);
     if (existingTx) {
+      // Same key for the SAME exchange = a harmless retry. Same key for a DIFFERENT exchange
+      // means a duplicate request slipped through: abort, otherwise that new exchange would
+      // exist with no credits locked behind it.
+      if (existingTx.reference_exchange_id.toString() !== referenceExchangeId.toString()) {
+        throw new ConflictError('Duplicate request: this idempotency key was already used.');
+      }
       return existingTx;
     }
+
+    return this.createEscrow({ senderId, receiverId, exchangeType, referenceExchangeId, breakdown, idempotencyKey, session, amount });
+  }
+
+  /**
+   * If this user already sent a request with this idempotency key, return the exchange id it
+   * created (so the controller can answer with the original instead of creating a duplicate).
+   */
+  static async findReplay(idempotencyKey: string | undefined, senderId: string): Promise<string | null> {
+    if (!idempotencyKey) return null;
+    const tx = await Transaction.findOne({ idempotency_key: idempotencyKey }).lean();
+    if (!tx) return null;
+    if (tx.sender_id.toString() !== senderId) {
+      throw new ConflictError('Duplicate request: this idempotency key was already used.');
+    }
+    return tx.reference_exchange_id.toString();
+  }
+
+  private static async createEscrow(params: {
+    senderId: string | Types.ObjectId;
+    receiverId: string | Types.ObjectId;
+    exchangeType: ExchangeType;
+    referenceExchangeId: string | Types.ObjectId;
+    breakdown: ValuationBreakdown;
+    idempotencyKey: string;
+    session: ClientSession;
+    amount: number;
+  }) {
+    const { senderId, receiverId, exchangeType, referenceExchangeId, breakdown, idempotencyKey, session, amount } =
+      params;
 
     const updatedSender = await User.findOneAndUpdate(
       {

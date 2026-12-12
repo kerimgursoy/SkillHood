@@ -186,6 +186,13 @@ const mapApiSlot = (s: ApiSlot): AvailabilitySlot => ({
   is_booked: s.is_booked,
 });
 
+/** Slot length in minutes, within the backend's 15..480 limit for one session. */
+export const slotDurationMinutes = (slot: AvailabilitySlot): number =>
+  Math.min(
+    480,
+    Math.max(15, Math.round((Date.parse(slot.end_time) - Date.parse(slot.start_time)) / 60000))
+  );
+
 const WRONG_PASSWORD_CODES = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'];
 
 // Turn Firebase error codes into messages a user understands
@@ -234,10 +241,17 @@ interface AppContextValue {
   getListingValuation: (listing: SkillListing) => ValuationBreakdown;
   createListing: (input: CreateListingInput) => Promise<ActionResult>;
   toggleListingActive: (listingId: string) => Promise<ActionResult>;
-  bookLiveSession: (listingId: string, slotId: string) => ActionResult;
+  bookLiveSession: (listingId: string, slotId: string, idempotencyKey: string) => Promise<ActionResult>;
+  fetchProviderSlots: (providerId: string) => Promise<ActionResult>;
+  getPriceEstimate: (listingId: string, durationMinutes: number) => Promise<ValuationBreakdown | null>;
   confirmLiveSession: (sessionId: string, asCounterparty?: boolean) => ActionResult;
   cancelLiveSession: (sessionId: string) => ActionResult;
-  createServiceRequest: (listingId: string, description: string, deadline: string) => ActionResult;
+  createServiceRequest: (
+    listingId: string,
+    description: string,
+    deadlineIso: string,
+    idempotencyKey: string
+  ) => Promise<ActionResult>;
   updateServiceStatus: (
     requestId: string,
     status: ServiceStatus,
@@ -279,6 +293,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [scheduleLoading, setScheduleLoading] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [walletLoading, setWalletLoading] = useState(false);
+  // Each reload gets a number. Only the NEWEST reload may update the screen: if an older
+  // request finishes after a newer one, its (outdated) numbers are thrown away.
+  const walletRequestSeq = useRef(0);
+  const marketplaceRequestSeq = useRef(0);
+  const scheduleRequestSeq = useRef(0);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [listings, setListings] = useState<SkillListing[]>(INITIAL_LISTINGS);
   const [liveSessions, setLiveSessions] = useState<LiveSession[]>(INITIAL_LIVE_SESSIONS);
@@ -330,6 +349,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const refreshMarketplace = async (): Promise<void> => {
+    const seq = ++marketplaceRequestSeq.current;
     setMarketplaceLoading(true);
     setMarketplaceError(null);
     try {
@@ -351,6 +371,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (next.listings.length === 0) break;
         all.push(...next.listings);
       }
+
+      if (seq !== marketplaceRequestSeq.current) return;
 
       // Providers arrive inside each listing; add them to `users` so cards can show @username.
       const providers = new Map<string, User>();
@@ -377,14 +399,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return [...prev, ...[...providers.values()].filter((p) => !known.has(p._id))];
       });
     } catch (err) {
-      setMarketplaceError(err instanceof Error ? err.message : 'Could not load the marketplace.');
+      if (seq === marketplaceRequestSeq.current) {
+        setMarketplaceError(err instanceof Error ? err.message : 'Could not load the marketplace.');
+      }
     } finally {
-      setMarketplaceLoading(false);
+      if (seq === marketplaceRequestSeq.current) setMarketplaceLoading(false);
     }
   };
 
   const refreshWallet = async (): Promise<void> => {
     if (!currentUserId) return;
+    const seq = ++walletRequestSeq.current;
     setWalletLoading(true);
     setWalletError(null);
     try {
@@ -392,6 +417,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         apiRequest<{ wallet: { available_balance: number; escrow_balance: number } }>('/credits/wallet'),
         apiRequest<{ transactions: ApiTransaction[] }>('/credits/transactions?limit=100'),
       ]);
+      if (seq !== walletRequestSeq.current) return; // a newer reload started -> ignore this one
 
       // Usernames arrive inside each transaction (populate); remember them for the "@a -> @b" line.
       const people = new Map<string, User>();
@@ -420,25 +446,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       setTransactions(txData.transactions.map(mapApiTransaction));
     } catch (err) {
-      setWalletError(err instanceof Error ? err.message : 'Could not load wallet.');
+      if (seq === walletRequestSeq.current) {
+        setWalletError(err instanceof Error ? err.message : 'Could not load wallet.');
+      }
     } finally {
-      setWalletLoading(false);
+      if (seq === walletRequestSeq.current) setWalletLoading(false);
     }
   };
 
   const refreshSchedule = async (): Promise<void> => {
     if (!currentUserId) return;
+    const seq = ++scheduleRequestSeq.current;
     setScheduleLoading(true);
     setScheduleError(null);
     try {
       const data = await apiRequest<{ slots: ApiSlot[] }>('/scheduling/availability/me');
+      if (seq !== scheduleRequestSeq.current) return;
       const mine = data.slots.map(mapApiSlot);
       // Replace only MY slots; other providers' slots (loaded when booking) stay.
       setSlots((prev) => [...prev.filter((s) => s.user_id !== currentUserId), ...mine]);
     } catch (err) {
-      setScheduleError(err instanceof Error ? err.message : 'Could not load your schedule.');
+      if (seq === scheduleRequestSeq.current) {
+        setScheduleError(err instanceof Error ? err.message : 'Could not load your schedule.');
+      }
     } finally {
-      setScheduleLoading(false);
+      if (seq === scheduleRequestSeq.current) setScheduleLoading(false);
     }
   };
 
@@ -672,57 +704,71 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  const bookLiveSession = (listingId: string, slotId: string): ActionResult => {
+  // Load a provider's open, future slots (needed before booking one of their LIVE listings).
+  const fetchProviderSlots = async (providerId: string): Promise<ActionResult> => {
+    try {
+      const data = await apiRequest<{ slots: ApiSlot[] }>(`/scheduling/availability/${providerId}`, {
+        withAuth: false,
+      });
+      const theirs = data.slots.map(mapApiSlot);
+      setSlots((prev) => [...prev.filter((s) => s.user_id !== providerId), ...theirs]);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: authErrorMessage(err) };
+    }
+  };
+
+  // Exact price from the server for a given length (the card price is for 60 minutes).
+  const getPriceEstimate = async (
+    listingId: string,
+    durationMinutes: number
+  ): Promise<ValuationBreakdown | null> => {
+    try {
+      const data = await apiRequest<{ breakdown: ValuationBreakdown }>('/credits/calculate-estimate', {
+        method: 'POST',
+        body: { skill_id: listingId, duration_minutes: durationMinutes },
+      });
+      return data.breakdown;
+    } catch {
+      return null;
+    }
+  };
+
+  const bookLiveSession = async (
+    listingId: string,
+    slotId: string,
+    idempotencyKey: string
+  ): Promise<ActionResult> => {
     if (!currentUser) return { ok: false, error: 'You must be signed in.' };
     const listing = listings.find((l) => l._id === listingId);
     if (!listing) return { ok: false, error: 'Listing not found.' };
     if (listing.user_id === currentUser._id) return { ok: false, error: 'You cannot book your own listing.' };
 
     const slot = slots.find((s) => s._id === slotId && s.user_id === listing.user_id && !s.is_booked);
-    if (!slot) return { ok: false, error: 'Selected time slot is no longer available.' };
+    if (!slot) return { ok: false, error: 'Pick an available time slot first.' };
 
-    const breakdown = getListingValuation(listing);
-    if (currentUser.wallet.available_balance < breakdown.total_credits) {
-      return { ok: false, error: 'Insufficient available credits for escrow lock.' };
+    try {
+      await apiRequest('/liveexchanges', {
+        method: 'POST',
+        body: {
+          skill_id: listingId,
+          slot_id: slotId,
+          scheduled_start: slot.start_time,
+          duration_minutes: slotDurationMinutes(slot),
+          // Same key on a retry -> server returns the original booking instead of booking twice
+          idempotency_key: idempotencyKey,
+        },
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        // Someone else took the slot a moment ago: reload so it disappears from the list.
+        await fetchProviderSlots(listing.user_id);
+        return { ok: false, error: 'That time was just booked by someone else. Pick another slot.' };
+      }
+      return { ok: false, error: authErrorMessage(err) };
     }
-
-    const durationMinutes = Math.max(
-      15,
-      Math.round((new Date(slot.end_time).getTime() - new Date(slot.start_time).getTime()) / 60000)
-    );
-    const sessionId = `ls_${Date.now()}`;
-
-    const newSession: LiveSession = {
-      _id: sessionId,
-      skill_id: listing._id,
-      teacher_id: listing.user_id,
-      learner_id: currentUser._id,
-      scheduled_start: slot.start_time,
-      duration_minutes: durationMinutes,
-      agreed_credits: breakdown.total_credits,
-      is_confirmed_by_teacher: false,
-      is_confirmed_by_learner: false,
-      status: 'SCHEDULED',
-      meeting_url: `https://meet.skillhood.app/${sessionId}`,
-    };
-
-    const newTx: Transaction = {
-      _id: `t_${Date.now()}`,
-      sender_id: currentUser._id,
-      receiver_id: listing.user_id,
-      exchange_type: 'LIVE',
-      reference_exchange_id: sessionId,
-      amount: breakdown.total_credits,
-      factor_breakdown: breakdown,
-      idempotency_key: `idem_${sessionId}`,
-      status: 'ESCROWED',
-      created_at: new Date().toISOString(),
-    };
-
-    escrowUserCredits(currentUser._id, breakdown.total_credits);
-    setSlots((prev) => prev.map((s) => (s._id === slot._id ? { ...s, is_booked: true } : s)));
-    setLiveSessions((prev) => [newSession, ...prev]);
-    setTransactions((prev) => [newTx, ...prev]);
+    // Credits moved into escrow on the server and the slot is now taken: reload both.
+    await Promise.all([refreshWallet(), fetchProviderSlots(listing.user_id)]);
     return { ok: true };
   };
 
@@ -788,51 +834,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  const createServiceRequest = (
+  const createServiceRequest = async (
     listingId: string,
     description: string,
-    deadline: string
-  ): ActionResult => {
+    deadlineIso: string,
+    idempotencyKey: string
+  ): Promise<ActionResult> => {
     if (!currentUser) return { ok: false, error: 'You must be signed in.' };
     const listing = listings.find((l) => l._id === listingId);
     if (!listing) return { ok: false, error: 'Listing not found.' };
     if (listing.user_id === currentUser._id) return { ok: false, error: 'You cannot request your own service.' };
-    if (description.trim().length < 10) return { ok: false, error: 'Describe your task in at least 10 characters.' };
+    const text = description.trim();
+    if (text.length < 10) return { ok: false, error: 'Describe your task in at least 10 characters.' };
+    if (text.length > 2000) return { ok: false, error: 'Task description can be at most 2000 characters.' };
+    const deadlineMs = Date.parse(deadlineIso);
+    if (Number.isNaN(deadlineMs)) return { ok: false, error: 'Enter the deadline as YYYY-MM-DD.' };
+    if (deadlineMs <= Date.now()) return { ok: false, error: 'The deadline must be in the future.' };
 
-    const breakdown = getListingValuation(listing);
-    if (currentUser.wallet.available_balance < breakdown.total_credits) {
-      return { ok: false, error: 'Insufficient available credits for escrow lock.' };
+    try {
+      await apiRequest('/serviceexchanges', {
+        method: 'POST',
+        body: {
+          skill_id: listingId,
+          description: text,
+          deadline: new Date(deadlineMs).toISOString(),
+          duration_minutes: 60,
+          idempotency_key: idempotencyKey,
+        },
+      });
+    } catch (err) {
+      return { ok: false, error: authErrorMessage(err) };
     }
-
-    const requestId = `sr_${Date.now()}`;
-    const newReq: ServiceRequest = {
-      _id: requestId,
-      skill_id: listing._id,
-      requester_id: currentUser._id,
-      provider_id: listing.user_id,
-      description: description.trim(),
-      deadline: deadline.trim() || new Date(Date.now() + 7 * 86400000).toISOString(),
-      agreed_credits: breakdown.total_credits,
-      status: 'REQUESTED',
-      deliverable_urls: [],
-    };
-
-    const newTx: Transaction = {
-      _id: `t_${Date.now()}`,
-      sender_id: currentUser._id,
-      receiver_id: listing.user_id,
-      exchange_type: 'SERVICE',
-      reference_exchange_id: requestId,
-      amount: breakdown.total_credits,
-      factor_breakdown: breakdown,
-      idempotency_key: `idem_${requestId}`,
-      status: 'ESCROWED',
-      created_at: new Date().toISOString(),
-    };
-
-    escrowUserCredits(currentUser._id, breakdown.total_credits);
-    setServiceRequests((prev) => [newReq, ...prev]);
-    setTransactions((prev) => [newTx, ...prev]);
+    await refreshWallet();
     return { ok: true };
   };
 
@@ -1068,6 +1101,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createListing,
         toggleListingActive,
         bookLiveSession,
+        fetchProviderSlots,
+        getPriceEstimate,
         confirmLiveSession,
         cancelLiveSession,
         createServiceRequest,
