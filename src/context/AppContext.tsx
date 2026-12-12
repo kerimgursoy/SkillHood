@@ -238,8 +238,9 @@ interface AppContextValue {
   ) => ActionResult;
   addAvailabilitySlot: (startIso: string, endIso: string) => ActionResult;
   deleteAvailabilitySlot: (slotId: string) => ActionResult;
-  updateProfile: (username: string, bio: string) => ActionResult;
-  exportUserData: () => UserDataExport | null;
+  updateProfile: (username: string, bio: string) => Promise<ActionResult>;
+  /** Full archive straight from the backend (GDPR Art. 20 / KVKK) */
+  exportUserData: () => Promise<{ ok: true; data: unknown } | { ok: false; error: string }>;
   deleteAccount: () => Promise<ActionResult>;
 }
 
@@ -924,44 +925,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  const updateProfile = (username: string, bio: string): ActionResult => {
+  const updateProfile = async (username: string, bio: string): Promise<ActionResult> => {
     if (!currentUser) return { ok: false, error: 'You must be signed in.' };
     const cleanName = username.trim();
-    if (cleanName.length < 3) {
-      return { ok: false, error: 'Username must be at least 3 characters.' };
-    }
-    if (
-      users.some(
-        (u) => u._id !== currentUser._id && u.username.toLowerCase() === cleanName.toLowerCase()
-      )
-    ) {
-      return { ok: false, error: 'That username is already taken.' };
-    }
+    const cleanBio = bio.trim();
+    if (cleanName.length < 3) return { ok: false, error: 'Username must be at least 3 characters.' };
+    if (cleanName.length > 40) return { ok: false, error: 'Username can be at most 40 characters.' };
+    if (cleanBio.length > 500) return { ok: false, error: 'Bio can be at most 500 characters.' };
 
-    setUsers((prev) =>
-      prev.map((u) =>
-        u._id === currentUser._id ? { ...u, username: cleanName, bio: bio.trim() } : u
-      )
-    );
-    return { ok: true };
+    try {
+      const data = await apiRequest<{ user: ApiUser }>('/users/me', {
+        method: 'PUT',
+        body: { username: cleanName, bio: cleanBio },
+      });
+      const fresh = mapApiUser(data.user);
+      setUsers((prev) => prev.map((u) => (u._id === fresh._id ? { ...u, ...fresh } : u)));
+      return { ok: true };
+    } catch (err) {
+      // The database has a unique index on username; a clash comes back as 409 CONFLICT.
+      if (err instanceof ApiError && err.status === 409) {
+        return { ok: false, error: 'That username is already taken.' };
+      }
+      return { ok: false, error: authErrorMessage(err) };
+    }
   };
 
-  const exportUserData = (): UserDataExport | null => {
-    if (!currentUser) return null;
-    const uid = currentUser._id;
-    return {
-      exported_at: new Date().toISOString(),
-      standard: 'GDPR Art. 20 / KVKK',
-      user: currentUser,
-      listings: listings.filter((l) => l.user_id === uid),
-      live_sessions: liveSessions.filter((s) => s.teacher_id === uid || s.learner_id === uid),
-      service_requests: serviceRequests.filter(
-        (r) => r.requester_id === uid || r.provider_id === uid
-      ),
-      transactions: transactions.filter((t) => t.sender_id === uid || t.receiver_id === uid),
-      ratings: ratings.filter((r) => r.rater_id === uid || r.ratee_id === uid),
-      availability_slots: slots.filter((s) => s.user_id === uid),
-    };
+  const exportUserData = async (): Promise<
+    { ok: true; data: unknown } | { ok: false; error: string }
+  > => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    // The server is the only place that has ALL of the user's data (including notifications),
+    // and it records every export in the audit log.
+    try {
+      const data = await apiRequest<unknown>('/users/me/export');
+      return { ok: true, data };
+    } catch (err) {
+      return { ok: false, error: authErrorMessage(err) };
+    }
   };
 
   const deleteAccount = async (): Promise<ActionResult> => {

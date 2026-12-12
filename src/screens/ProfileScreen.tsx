@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Platform,
   Pressable,
+  Share,
   ScrollView,
   StyleSheet,
   Text,
@@ -29,10 +31,12 @@ export const ProfileScreen: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
 
+  // Only reset the form when the saved username/bio really change, not on every
+  // background refresh (e.g. wallet reload), which would wipe what the user is typing.
   useEffect(() => {
     setUsername(currentUser?.username ?? '');
     setBio(currentUser?.bio ?? '');
-  }, [currentUser]);
+  }, [currentUser?.username, currentUser?.bio]);
 
   const myListings = useMemo(
     () => listings.filter((l) => l.user_id === currentUser?._id),
@@ -44,9 +48,15 @@ export const ProfileScreen: React.FC = () => {
     setTimeout(() => setBanner((cur) => (cur === msg ? null : cur)), 3500);
   };
 
-  const handleSaveProfile = () => {
+  const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  const handleSaveProfile = async () => {
+    if (saving) return;
     setError(null);
-    const res = updateProfile(username, bio);
+    setSaving(true);
+    const res = await updateProfile(username, bio);
+    setSaving(false);
     if (!res.ok) {
       setError(res.error ?? 'Could not update profile.');
       return;
@@ -54,11 +64,35 @@ export const ProfileScreen: React.FC = () => {
     showToast('Profile details updated.');
   };
 
-  const handleExport = () => {
-    const data = exportUserData();
-    if (!data) return;
-    setExportedJson(JSON.stringify(data, null, 2));
+  const handleExport = async () => {
+    if (exporting) return;
+    setError(null);
+    setExporting(true);
+    const res = await exportUserData();
+    setExporting(false);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    setExportedJson(JSON.stringify(res.data, null, 2));
     showToast('GDPR / KVKK data archive generated.');
+  };
+
+  // Data portability means the user can take the file with them, not just read it on screen.
+  const handleSaveExport = async () => {
+    if (!exportedJson) return;
+    if (Platform.OS === 'web') {
+      const blob = new Blob([exportedJson], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `skillhood-data-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } else {
+      // Built-in share sheet: lets the user send it to Files, mail, etc.
+      await Share.share({ message: exportedJson });
+    }
   };
 
   const [deleting, setDeleting] = useState(false);
@@ -114,8 +148,8 @@ export const ProfileScreen: React.FC = () => {
 
         {error && <Text style={styles.error}>{error}</Text>}
 
-        <Pressable style={styles.primaryBtn} onPress={handleSaveProfile}>
-          <Text style={styles.primaryBtnText}>Save Profile</Text>
+        <Pressable style={styles.primaryBtn} onPress={handleSaveProfile} disabled={saving}>
+          <Text style={styles.primaryBtnText}>{saving ? 'Saving...' : 'Save Profile'}</Text>
         </Pressable>
       </View>
 
@@ -151,14 +185,31 @@ export const ProfileScreen: React.FC = () => {
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Privacy & Data Sovereignty (GDPR / KVKK)</Text>
 
-        <Pressable style={styles.secondaryBtn} onPress={handleExport}>
-          <Text style={styles.secondaryBtnText}>Export My Data (JSON Archive)</Text>
+        <Pressable style={styles.secondaryBtn} onPress={handleExport} disabled={exporting}>
+          <Text style={styles.secondaryBtnText}>
+            {exporting ? 'Preparing archive...' : 'Export My Data (JSON Archive)'}
+          </Text>
         </Pressable>
 
         {exportedJson && (
-          <View style={styles.jsonBox}>
-            <Text style={styles.jsonText}>{exportedJson}</Text>
-          </View>
+          <>
+            <Pressable style={styles.secondaryBtn} onPress={handleSaveExport}>
+              <Text style={styles.secondaryBtnText}>
+                {Platform.OS === 'web' ? 'Download .json File' : 'Share / Save Archive'}
+              </Text>
+            </Pressable>
+            {/* ScrollView, not View: a View with maxHeight neither scrolls nor clips, so long
+                text spilled over the buttons below. nestedScrollEnabled lets it scroll on
+                Android even though the whole screen is also a ScrollView. */}
+            <ScrollView style={styles.jsonBox} nestedScrollEnabled>
+              <Text style={styles.jsonText} selectable>
+                {exportedJson}
+              </Text>
+            </ScrollView>
+            <Pressable onPress={() => setExportedJson(null)}>
+              <Text style={styles.closeArchiveText}>Close archive</Text>
+            </Pressable>
+          </>
         )}
 
         <Pressable style={styles.outlineDangerBtn} onPress={handleDeleteAccount} disabled={deleting}>
@@ -252,8 +303,15 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     padding: 12,
     maxHeight: 220,
+    overflow: 'hidden',
   },
   jsonText: { color: '#E2E8F0', fontSize: 11, fontFamily: 'monospace' },
+  closeArchiveText: {
+    color: colors.textMuted,
+    textAlign: 'center',
+    fontSize: 12,
+    fontWeight: '600',
+  },
   outlineDangerBtn: {
     borderWidth: 1,
     borderColor: colors.danger,
