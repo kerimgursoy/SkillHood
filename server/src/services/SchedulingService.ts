@@ -15,6 +15,10 @@ export class SchedulingService {
     if (endTime <= startTime) {
       throw new BadRequestError('Slot end_time must be after start_time.');
     }
+    // Sessions are at least 15 minutes (see bookSessionSchema), so a shorter slot could never be booked.
+    if (endTime.getTime() - startTime.getTime() < 15 * 60_000) {
+      throw new BadRequestError('A slot must be at least 15 minutes long (the shortest bookable session).');
+    }
     // A slot in the past could never really happen, but could still be "booked" and paid for.
     if (startTime.getTime() <= Date.now()) {
       throw new BadRequestError('Slot start_time must be in the future.');

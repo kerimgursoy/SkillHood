@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   FlatList,
   Pressable,
+  RefreshControl,
   StyleSheet,
   Text,
   TextInput,
@@ -27,7 +29,31 @@ export const ExchangesScreen: React.FC = () => {
     cancelLiveSession,
     updateServiceStatus,
     signOffServiceRequest,
+    exchangesLoading,
+    exchangesError,
+    refreshExchanges,
   } = useApp();
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+
+  // Reload every time the tab is opened: the other person may have confirmed meanwhile.
+  useFocusEffect(
+    useCallback(() => {
+      refreshExchanges();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [])
+  );
+
+  const runAction = async (id: string, action: () => Promise<{ ok: boolean; error?: string }>, okMsg: string) => {
+    if (busyId) return;
+    setError(null);
+    setBusyId(id);
+    const res = await action();
+    setBusyId(null);
+    if (res.ok) showToast(okMsg);
+    else setError(res.error ?? 'Something went wrong.');
+  };
 
   const [tab, setTab] = useState<TabMode>('LIVE');
   const [deliverableUrl, setDeliverableUrl] = useState('');
@@ -47,13 +73,17 @@ export const ExchangesScreen: React.FC = () => {
   const getUserName = (userId: string) =>
     users.find((u) => u._id === userId)?.username ?? 'peer';
 
-  const getListingTitle = (skillId: string) =>
-    listings.find((l) => l._id === skillId)?.title ?? 'Skill Exchange';
+  const getListingTitle = (skillId: string, sentTitle?: string) =>
+    sentTitle ?? listings.find((l) => l._id === skillId)?.title ?? 'Skill Exchange';
 
   const renderLiveItem = ({ item }: { item: LiveSession }) => {
-    const counterpartyId =
-      item.teacher_id === currentUser?._id ? item.learner_id : item.teacher_id;
+    const isTeacher = item.teacher_id === currentUser?._id;
+    const counterpartyId = isTeacher ? item.learner_id : item.teacher_id;
     const rated = hasRatedExchange(item._id);
+    const iConfirmed = isTeacher ? item.is_confirmed_by_teacher : item.is_confirmed_by_learner;
+    const busy = busyId === item._id;
+    // Same rules as the server: confirm only after the start time, cancel only before it.
+    const started = Date.parse(item.scheduled_start) <= Date.now();
 
     return (
       <View style={styles.card}>
@@ -62,7 +92,7 @@ export const ExchangesScreen: React.FC = () => {
           <Text style={styles.credits}>{item.agreed_credits.toFixed(2)} CR</Text>
         </View>
 
-        <Text style={styles.title}>{getListingTitle(item.skill_id)}</Text>
+        <Text style={styles.title}>{getListingTitle(item.skill_id, item.skill_title)}</Text>
         <Text style={styles.meta}>
           Teacher: @{getUserName(item.teacher_id)} • Learner: @{getUserName(item.learner_id)}
         </Text>
@@ -81,35 +111,45 @@ export const ExchangesScreen: React.FC = () => {
 
         {item.status === 'SCHEDULED' && (
           <View style={styles.actions}>
-            <Pressable
-              style={styles.primaryBtn}
-              onPress={() => {
-                const res = confirmLiveSession(item._id, false);
-                if (res.ok) showToast('Your session confirmation was recorded.');
-              }}
-            >
-              <Text style={styles.primaryBtnText}>Confirm Completion</Text>
-            </Pressable>
+            {!started ? (
+              <Text style={styles.meta}>
+                Confirm Completion becomes available when the session starts.
+              </Text>
+            ) : iConfirmed ? (
+              <Text style={styles.meta}>
+                You confirmed. Waiting for @{getUserName(counterpartyId)} to confirm before credits are released.
+              </Text>
+            ) : (
+              <Pressable
+                style={styles.primaryBtn}
+                disabled={busy}
+                onPress={() =>
+                  runAction(item._id, () => confirmLiveSession(item._id), 'Your confirmation was recorded.')
+                }
+              >
+                <Text style={styles.primaryBtnText}>{busy ? 'Saving...' : 'Confirm Completion'}</Text>
+              </Pressable>
+            )}
 
-            <Pressable
-              style={styles.secondaryBtn}
-              onPress={() => {
-                const res = confirmLiveSession(item._id, true);
-                if (res.ok) showToast('Counterparty confirmed; credits settled if both signed off.');
-              }}
-            >
-              <Text style={styles.secondaryBtnText}>Sim Peer Confirm</Text>
-            </Pressable>
-
+            {!started && (
             <Pressable
               style={styles.dangerBtn}
+              disabled={busy}
               onPress={() => {
-                const res = cancelLiveSession(item._id);
-                if (res.ok) showToast('Session cancelled and escrow refunded.');
+                // Two taps, because cancelling cannot be undone.
+                if (confirmCancelId !== item._id) {
+                  setConfirmCancelId(item._id);
+                  return;
+                }
+                setConfirmCancelId(null);
+                runAction(item._id, () => cancelLiveSession(item._id), 'Session cancelled and escrow refunded.');
               }}
             >
-              <Text style={styles.dangerBtnText}>Cancel</Text>
+              <Text style={styles.dangerBtnText}>
+                {confirmCancelId === item._id ? 'Tap again to cancel' : 'Cancel'}
+              </Text>
             </Pressable>
+            )}
           </View>
         )}
 
@@ -122,7 +162,7 @@ export const ExchangesScreen: React.FC = () => {
                 rateeName: getUserName(counterpartyId),
                 exchangeType: 'LIVE',
                 exchangeId: item._id,
-                title: getListingTitle(item.skill_id),
+                title: getListingTitle(item.skill_id, item.skill_title),
               })
             }
           >
@@ -147,6 +187,8 @@ export const ExchangesScreen: React.FC = () => {
         setDeliverableNotes('');
         setActiveEditId(null);
         showToast(`Task status updated to ${nextStatus}.`);
+      } else {
+        setError(res.error ?? 'Could not update the task.');
       }
     };
 
@@ -157,7 +199,7 @@ export const ExchangesScreen: React.FC = () => {
           <Text style={styles.credits}>{item.agreed_credits.toFixed(2)} CR</Text>
         </View>
 
-        <Text style={styles.title}>{getListingTitle(item.skill_id)}</Text>
+        <Text style={styles.title}>{getListingTitle(item.skill_id, item.skill_title)}</Text>
         <Text style={styles.meta}>
           Requester: @{getUserName(item.requester_id)} • Provider: @{getUserName(item.provider_id)}
         </Text>
@@ -221,6 +263,7 @@ export const ExchangesScreen: React.FC = () => {
               onPress={() => {
                 const res = signOffServiceRequest(item._id);
                 if (res.ok) showToast('Task signed off and escrow credits transferred.');
+                else setError(res.error ?? 'Could not sign off the task.');
               }}
             >
               <Text style={styles.primaryBtnText}>Approve & Release Escrow</Text>
@@ -237,7 +280,7 @@ export const ExchangesScreen: React.FC = () => {
                 rateeName: getUserName(counterpartyId),
                 exchangeType: 'SERVICE',
                 exchangeId: item._id,
-                title: getListingTitle(item.skill_id),
+                title: getListingTitle(item.skill_id, item.skill_title),
               })
             }
           >
@@ -256,6 +299,11 @@ export const ExchangesScreen: React.FC = () => {
           <Ionicons name="checkmark-circle" size={18} color={colors.success} />
           <Text style={styles.bannerText}>{banner}</Text>
         </View>
+      )}
+      {(error || exchangesError) && (
+        <Pressable style={styles.errorBanner} onPress={() => setError(null)}>
+          <Text style={styles.errorBannerText}>{error ?? exchangesError}</Text>
+        </Pressable>
       )}
 
       <View style={styles.segmentRow}>
@@ -283,6 +331,7 @@ export const ExchangesScreen: React.FC = () => {
           keyExtractor={(item) => item._id}
           renderItem={renderLiveItem}
           contentContainerStyle={styles.list}
+          refreshControl={<RefreshControl refreshing={exchangesLoading} onRefresh={refreshExchanges} />}
           ListEmptyComponent={<Text style={styles.empty}>No live sessions yet.</Text>}
         />
       ) : (
@@ -291,6 +340,7 @@ export const ExchangesScreen: React.FC = () => {
           keyExtractor={(item) => item._id}
           renderItem={renderServiceItem}
           contentContainerStyle={styles.list}
+          refreshControl={<RefreshControl refreshing={exchangesLoading} onRefresh={refreshExchanges} />}
           ListEmptyComponent={<Text style={styles.empty}>No service requests yet.</Text>}
         />
       )}
@@ -315,6 +365,8 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   bannerText: { color: '#166534', fontSize: 13, fontWeight: '600', flex: 1 },
+  errorBanner: { backgroundColor: '#FEE2E2', paddingHorizontal: spacing.md, paddingVertical: 10 },
+  errorBannerText: { color: colors.danger, fontSize: 13, fontWeight: '600' },
   segmentRow: {
     flexDirection: 'row',
     padding: spacing.md,

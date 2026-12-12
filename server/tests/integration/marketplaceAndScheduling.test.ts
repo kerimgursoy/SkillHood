@@ -165,6 +165,13 @@ describe('Integration: Marketplace & Scheduling (SKILL-001..004, SCHD-001..003)'
     expect(listRes.status).toBe(200);
     expect(listRes.body.slots).toHaveLength(1);
 
+    // Slot shorter than the shortest bookable session (15 min) -> 400
+    const tooShort = await request(app)
+      .post('/api/scheduling/availability')
+      .set('Authorization', 'Bearer token-alice')
+      .send({ start_time: futureIso(5, '10:00'), end_time: futureIso(5, '10:01') });
+    expect(tooShort.status).toBe(400);
+
     // Slot in the past -> 400
     const pastRes = await request(app)
       .post('/api/scheduling/availability')

@@ -193,6 +193,81 @@ export const slotDurationMinutes = (slot: AvailabilitySlot): number =>
     Math.max(15, Math.round((Date.parse(slot.end_time) - Date.parse(slot.start_time)) / 60000))
   );
 
+type ApiPerson = { _id: string; username?: string; reputation_score?: number } | string | null;
+
+interface ApiLiveSession {
+  _id: string;
+  skill_id: { _id: string; title?: string } | string | null;
+  teacher_id: ApiPerson;
+  learner_id: ApiPerson;
+  scheduled_start: string;
+  duration_minutes: number;
+  agreed_credits: number;
+  is_confirmed_by_teacher: boolean;
+  is_confirmed_by_learner: boolean;
+  status: LiveSession['status'];
+  meeting_url?: string;
+}
+
+interface ApiServiceRequest {
+  _id: string;
+  skill_id: { _id: string; title?: string } | string | null;
+  requester_id: ApiPerson;
+  provider_id: ApiPerson;
+  description: string;
+  deadline?: string | null;
+  agreed_credits: number;
+  status: ServiceRequest['status'];
+  deliverable_notes?: string;
+  deliverable_urls?: string[];
+}
+
+const skillTitle = (ref: ApiLiveSession['skill_id']): string | undefined =>
+  ref && typeof ref === 'object' ? ref.title : undefined;
+
+const mapApiLiveSession = (l: ApiLiveSession): LiveSession => ({
+  _id: String(l._id),
+  skill_id: refId(l.skill_id),
+  teacher_id: refId(l.teacher_id),
+  learner_id: refId(l.learner_id),
+  scheduled_start: new Date(l.scheduled_start).toISOString(),
+  duration_minutes: l.duration_minutes,
+  agreed_credits: l.agreed_credits,
+  is_confirmed_by_teacher: l.is_confirmed_by_teacher,
+  is_confirmed_by_learner: l.is_confirmed_by_learner,
+  status: l.status,
+  meeting_url: l.meeting_url ?? '',
+  skill_title: skillTitle(l.skill_id),
+});
+
+const mapApiServiceRequest = (r: ApiServiceRequest): ServiceRequest => ({
+  _id: String(r._id),
+  skill_id: refId(r.skill_id),
+  requester_id: refId(r.requester_id),
+  provider_id: refId(r.provider_id),
+  description: r.description,
+  deadline: r.deadline ? new Date(r.deadline).toISOString() : '',
+  agreed_credits: r.agreed_credits,
+  status: r.status,
+  deliverable_notes: r.deliverable_notes || undefined,
+  deliverable_urls: r.deliverable_urls ?? [],
+  skill_title: skillTitle(r.skill_id),
+});
+
+/** Collect usernames that arrive inside populated references. */
+const collectPeople = (refs: ApiPerson[], into: Map<string, User>) => {
+  for (const ref of refs) {
+    if (ref && typeof ref === 'object' && ref.username) {
+      into.set(
+        String(ref._id),
+        mapApiUser({ _id: ref._id, username: ref.username, firebase_uid: '', email: '', reputation_score: ref.reputation_score })
+      );
+    }
+  }
+};
+
+const NOT_CONNECTED_YET = true;
+
 const WRONG_PASSWORD_CODES = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'];
 
 // Turn Firebase error codes into messages a user understands
@@ -244,8 +319,12 @@ interface AppContextValue {
   bookLiveSession: (listingId: string, slotId: string, idempotencyKey: string) => Promise<ActionResult>;
   fetchProviderSlots: (providerId: string) => Promise<ActionResult>;
   getPriceEstimate: (listingId: string, durationMinutes: number) => Promise<ValuationBreakdown | null>;
-  confirmLiveSession: (sessionId: string, asCounterparty?: boolean) => ActionResult;
-  cancelLiveSession: (sessionId: string) => ActionResult;
+  confirmLiveSession: (sessionId: string) => Promise<ActionResult>;
+  cancelLiveSession: (sessionId: string) => Promise<ActionResult>;
+  exchangesLoading: boolean;
+  exchangesError: string | null;
+  /** Reload my live sessions + service requests (all statuses) from the backend */
+  refreshExchanges: () => Promise<void>;
   createServiceRequest: (
     listingId: string,
     description: string,
@@ -259,6 +338,7 @@ interface AppContextValue {
     deliverableNotes?: string
   ) => ActionResult;
   signOffServiceRequest: (requestId: string) => ActionResult;
+
   submitRating: (
     rateeId: string,
     exchangeType: ExchangeType,
@@ -298,6 +378,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const walletRequestSeq = useRef(0);
   const marketplaceRequestSeq = useRef(0);
   const scheduleRequestSeq = useRef(0);
+  const exchangesRequestSeq = useRef(0);
+  const [exchangesLoading, setExchangesLoading] = useState(false);
+  const [exchangesError, setExchangesError] = useState<string | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [listings, setListings] = useState<SkillListing[]>(INITIAL_LISTINGS);
   const [liveSessions, setLiveSessions] = useState<LiveSession[]>(INITIAL_LIVE_SESSIONS);
@@ -474,12 +557,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Load real listings, wallet and schedule as soon as someone is signed in.
+  const refreshExchanges = async (): Promise<void> => {
+    if (!currentUserId) return;
+    const seq = ++exchangesRequestSeq.current;
+    setExchangesLoading(true);
+    setExchangesError(null);
+    try {
+      const [liveData, serviceData] = await Promise.all([
+        apiRequest<{ live_sessions: ApiLiveSession[] }>('/liveexchanges'),
+        apiRequest<{ service_requests: ApiServiceRequest[] }>('/serviceexchanges'),
+      ]);
+      if (seq !== exchangesRequestSeq.current) return;
+
+      const people = new Map<string, User>();
+      collectPeople(liveData.live_sessions.flatMap((l) => [l.teacher_id, l.learner_id]), people);
+      collectPeople(serviceData.service_requests.flatMap((r) => [r.requester_id, r.provider_id]), people);
+      setUsers((prev) => {
+        const known = new Set(prev.map((u) => u._id));
+        return [...prev, ...[...people.values()].filter((p) => !known.has(p._id))];
+      });
+      setLiveSessions(liveData.live_sessions.map(mapApiLiveSession));
+      setServiceRequests(serviceData.service_requests.map(mapApiServiceRequest));
+    } catch (err) {
+      if (seq === exchangesRequestSeq.current) {
+        setExchangesError(err instanceof Error ? err.message : 'Could not load your exchanges.');
+      }
+    } finally {
+      if (seq === exchangesRequestSeq.current) setExchangesLoading(false);
+    }
+  };
+
+  // Load real listings, wallet, schedule and exchanges as soon as someone is signed in.
   useEffect(() => {
     if (currentUserId) {
       refreshMarketplace();
       refreshWallet();
       refreshSchedule();
+      refreshExchanges();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUserId]);
@@ -761,76 +875,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        // Someone else took the slot a moment ago: reload so it disappears from the list.
+        // 409 has more than one cause (slot taken, or provider not free for that length),
+        // so show the server's own reason instead of guessing, and reload the slots.
         await fetchProviderSlots(listing.user_id);
-        return { ok: false, error: 'That time was just booked by someone else. Pick another slot.' };
+        return { ok: false, error: err.message };
       }
       return { ok: false, error: authErrorMessage(err) };
     }
     // Credits moved into escrow on the server and the slot is now taken: reload both.
-    await Promise.all([refreshWallet(), fetchProviderSlots(listing.user_id)]);
+    await Promise.all([refreshWallet(), fetchProviderSlots(listing.user_id), refreshExchanges()]);
     return { ok: true };
   };
 
-  const confirmLiveSession = (sessionId: string, asCounterparty = false): ActionResult => {
+  const confirmLiveSession = async (sessionId: string): Promise<ActionResult> => {
     if (!currentUser) return { ok: false, error: 'You must be signed in.' };
-    const session = liveSessions.find((s) => s._id === sessionId);
-    if (!session) return { ok: false, error: 'Session not found.' };
-    if (session.status !== 'SCHEDULED') return { ok: false, error: 'Session is no longer scheduled.' };
-
-    const isTeacher = session.teacher_id === currentUser._id;
-    const isLearner = session.learner_id === currentUser._id;
-    if (!isTeacher && !isLearner && !asCounterparty) {
-      return { ok: false, error: 'You are not a participant in this session.' };
+    try {
+      // The server works out whether I'm the teacher or the learner from my token;
+      // when the second person confirms, it pays the teacher in the same transaction.
+      await apiRequest(`/liveexchanges/${sessionId}/confirm`, { method: 'POST', body: {} });
+    } catch (err) {
+      await refreshExchanges(); // e.g. 409: already confirmed/cancelled elsewhere -> show real state
+      return { ok: false, error: authErrorMessage(err) };
     }
-
-    let nextTeacher = session.is_confirmed_by_teacher;
-    let nextLearner = session.is_confirmed_by_learner;
-
-    if (asCounterparty) {
-      if (!session.is_confirmed_by_teacher) nextTeacher = true;
-      else nextLearner = true;
-    } else if (isTeacher) {
-      nextTeacher = true;
-    } else {
-      nextLearner = true;
-    }
-
-    const bothConfirmed = nextTeacher && nextLearner;
-
-    setLiveSessions((prev) =>
-      prev.map((s) =>
-        s._id === sessionId
-          ? {
-              ...s,
-              is_confirmed_by_teacher: nextTeacher,
-              is_confirmed_by_learner: nextLearner,
-              status: bothConfirmed ? 'COMPLETED' : 'SCHEDULED',
-            }
-          : s
-      )
-    );
-
-    if (bothConfirmed) {
-      settleEscrowCredits(session.learner_id, session.teacher_id, session.agreed_credits);
-      markTransactionStatus(session._id, 'COMPLETED');
-    }
-
+    await Promise.all([refreshExchanges(), refreshWallet()]);
     return { ok: true };
   };
 
-  const cancelLiveSession = (sessionId: string): ActionResult => {
+  const cancelLiveSession = async (sessionId: string): Promise<ActionResult> => {
     if (!currentUser) return { ok: false, error: 'You must be signed in.' };
-    const session = liveSessions.find((s) => s._id === sessionId);
-    if (!session || session.status !== 'SCHEDULED') {
-      return { ok: false, error: 'Only scheduled sessions can be cancelled.' };
+    try {
+      await apiRequest(`/liveexchanges/${sessionId}/cancel`, { method: 'POST', body: {} });
+    } catch (err) {
+      await refreshExchanges();
+      return { ok: false, error: authErrorMessage(err) };
     }
-
-    setLiveSessions((prev) =>
-      prev.map((s) => (s._id === sessionId ? { ...s, status: 'CANCELLED' } : s))
-    );
-    refundEscrowCredits(session.learner_id, session.agreed_credits);
-    markTransactionStatus(session._id, 'REFUNDED');
+    // Refund lands in the learner's wallet; the teacher's slot becomes free again.
+    await Promise.all([refreshExchanges(), refreshWallet(), refreshSchedule()]);
     return { ok: true };
   };
 
@@ -865,7 +945,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (err) {
       return { ok: false, error: authErrorMessage(err) };
     }
-    await refreshWallet();
+    await Promise.all([refreshWallet(), refreshExchanges()]);
     return { ok: true };
   };
 
@@ -875,6 +955,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     deliverableUrl?: string,
     deliverableNotes?: string
   ): ActionResult => {
+    // TEMPORARY (step 7b): the old local-only version changed the wallet without the server.
+    // Blocked until it is connected to the backend in step 7c.
+    if (NOT_CONNECTED_YET) return { ok: false, error: 'Service task actions are being connected to the server.' };
     const reqItem = serviceRequests.find((r) => r._id === requestId);
     if (!reqItem) return { ok: false, error: 'Service request not found.' };
     if (reqItem.status === 'COMPLETED') {
@@ -903,6 +986,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const signOffServiceRequest = (requestId: string): ActionResult => {
+    // TEMPORARY (step 7b): the old local-only version changed the wallet without the server.
+    // Blocked until it is connected to the backend in step 7c.
+    if (NOT_CONNECTED_YET) return { ok: false, error: 'Service task actions are being connected to the server.' };
     const reqItem = serviceRequests.find((r) => r._id === requestId);
     if (!reqItem) return { ok: false, error: 'Service request not found.' };
     if (reqItem.status === 'COMPLETED') return { ok: false, error: 'Already completed.' };
@@ -965,6 +1051,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (endMs <= startMs) return { ok: false, error: 'End time must be later than start time.' };
     if (startMs <= Date.now()) return { ok: false, error: 'The slot must start in the future.' };
+    if (endMs - startMs < 15 * 60_000) {
+      return { ok: false, error: 'A slot must be at least 15 minutes long (the shortest bookable session).' };
+    }
 
     try {
       await apiRequest('/scheduling/availability', {
@@ -1086,6 +1175,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         scheduleLoading,
         scheduleError,
         refreshSchedule,
+        exchangesLoading,
+        exchangesError,
+        refreshExchanges,
         users,
         categories,
         listings,

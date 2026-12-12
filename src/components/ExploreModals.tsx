@@ -95,7 +95,13 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
   const breakdown = estimate ?? getListingValuation(listing);
   const isOwn = currentUser?._id === listing.user_id;
   const openSlots = slots
-    .filter((s) => s.user_id === listing.user_id && !s.is_booked)
+    // Slots under 15 min (made before that rule existed) can never be booked, so don't offer them.
+    .filter(
+      (s) =>
+        s.user_id === listing.user_id &&
+        !s.is_booked &&
+        Date.parse(s.end_time) - Date.parse(s.start_time) >= 15 * 60_000
+    )
     .sort((a, b) => a.start_time.localeCompare(b.start_time));
 
   const handleConfirm = async () => {

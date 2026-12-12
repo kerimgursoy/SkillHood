@@ -62,6 +62,8 @@ export interface LiveSession {
   is_confirmed_by_learner: boolean;
   status: LiveSessionStatus;
   meeting_url: string;
+  /** Listing title, sent by the backend with the session (works even if the listing is hidden later) */
+  skill_title?: string;
 }
 
 export interface ServiceRequest {
@@ -75,6 +77,7 @@ export interface ServiceRequest {
   status: ServiceStatus;
   deliverable_notes?: string;
   deliverable_urls: string[];
+  skill_title?: string;
 }
 
 export interface AvailabilitySlot {

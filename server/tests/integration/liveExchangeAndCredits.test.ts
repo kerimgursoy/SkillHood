@@ -2,6 +2,7 @@ import request from 'supertest';
 import { createApp } from '../../src/app';
 import {
   AvailabilitySlot,
+  LiveSession,
   Notification,
   SkillCategory,
   SkillListing,
@@ -154,6 +155,17 @@ describe('Integration: Live Exchange, Escrow & Credit Integrity (LIVE-001..003, 
     expect(getLiveRes.status).toBe(200);
     expect(getLiveRes.body.live_session.meeting_url).toContain('meet.skillhood.app');
 
+    // Confirming before the session has started -> 409
+    const tooEarly = await request(app)
+      .post(`/api/liveexchanges/${exchangeId}/confirm`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(tooEarly.status).toBe(409);
+
+    // Simulate time passing: the session started 5 minutes ago
+    await LiveSession.findByIdAndUpdate(exchangeId, {
+      $set: { scheduled_start: new Date(Date.now() - 5 * 60_000) },
+    });
+
     // Outsider cannot read or confirm -> 403 (API-002, LIVE-002)
     const outsiderRes = await request(app)
       .post(`/api/liveexchanges/${exchangeId}/confirm`)
@@ -247,6 +259,28 @@ describe('Integration: Live Exchange, Escrow & Credit Integrity (LIVE-001..003, 
       .post(`/api/liveexchanges/${exchangeId}/cancel`)
       .set('Authorization', 'Bearer token-bob');
     expect(cancelAgain.status).toBe(409);
+
+    // Book the freed slot again, let the start time pass -> cancel refused, escrow stays locked
+    const rebook = await request(app)
+      .post('/api/liveexchanges')
+      .set('Authorization', 'Bearer token-bob')
+      .send({
+        skill_id: listing._id.toString(),
+        slot_id: slot._id.toString(),
+        scheduled_start: futureIso(31, '14:00'),
+        duration_minutes: 60,
+      });
+    expect(rebook.status).toBe(201);
+    const rebookId = rebook.body.live_session._id;
+    await LiveSession.findByIdAndUpdate(rebookId, {
+      $set: { scheduled_start: new Date(Date.now() - 5 * 60_000) },
+    });
+    const lateCancel = await request(app)
+      .post(`/api/liveexchanges/${rebookId}/cancel`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(lateCancel.status).toBe(409);
+    const stillScheduled = await LiveSession.findById(rebookId).lean();
+    expect(stillScheduled?.status).toBe('SCHEDULED');
   });
 
   test('CRED-005: concurrent bookings cannot overdraw balance; mid-transfer rollback & retry idempotency hold', async () => {

@@ -183,6 +183,11 @@ export class LiveExchangeController {
         if (liveSession.status !== 'SCHEDULED') {
           throw new ConflictError(`Cannot confirm a session in ${liveSession.status} status.`);
         }
+        // Completion can only be confirmed once the session has actually started;
+        // otherwise credits could be released for a lesson that never happened.
+        if (new Date(liveSession.scheduled_start).getTime() > Date.now()) {
+          throw new ConflictError('You can confirm completion once the session has started.');
+        }
 
         const isTeacher = liveSession.teacher_id.toString() === userId;
         const isLearner = liveSession.learner_id.toString() === userId;
@@ -272,6 +277,11 @@ export class LiveExchangeController {
 
         if (liveSession.status !== 'SCHEDULED') {
           throw new ConflictError(`Cannot cancel a session in ${liveSession.status} status.`);
+        }
+        // After the start time the lesson may already have been given; a refund then would
+        // let a learner attend for free. (No-show handling for live sessions = future work.)
+        if (new Date(liveSession.scheduled_start).getTime() <= Date.now()) {
+          throw new ConflictError('A session can only be cancelled before it starts.');
         }
 
         liveSession.status = 'CANCELLED';
