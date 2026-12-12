@@ -1,4 +1,14 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import {
+  User as FirebaseUser,
+  createUserWithEmailAndPassword,
+  deleteUser,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+} from 'firebase/auth';
+import { auth } from '../config/firebase';
+import { ApiError, apiRequest } from '../api/client';
 import {
   INITIAL_CATEGORIES,
   INITIAL_LISTINGS,
@@ -55,8 +65,64 @@ export interface UserDataExport {
   availability_slots: AvailabilitySlot[];
 }
 
+// Shape of the user object the backend sends back (MongoDB document)
+interface ApiUser {
+  _id: string;
+  firebase_uid: string;
+  username: string;
+  email: string;
+  bio?: string | null;
+  avatar_url?: string | null;
+  wallet?: { available_balance?: number; escrow_balance?: number };
+  reputation_score?: number;
+  reputation_factor?: number;
+  is_active?: boolean;
+  created_at?: string;
+}
+
+const mapApiUser = (u: ApiUser): User => ({
+  _id: String(u._id),
+  firebase_uid: u.firebase_uid,
+  username: u.username,
+  email: u.email,
+  bio: u.bio || undefined,
+  avatar_url: u.avatar_url || undefined,
+  wallet: {
+    available_balance: u.wallet?.available_balance ?? 0,
+    escrow_balance: u.wallet?.escrow_balance ?? 0,
+  },
+  reputation_score: u.reputation_score ?? 4.0,
+  reputation_factor: u.reputation_factor ?? 1.0,
+  is_active: u.is_active ?? true,
+  created_at: u.created_at ?? new Date().toISOString(),
+});
+
+const WRONG_PASSWORD_CODES = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'];
+
+// Turn Firebase error codes into messages a user understands
+const authErrorMessage = (err: unknown): string => {
+  const code = (err as { code?: string })?.code ?? '';
+  if (WRONG_PASSWORD_CODES.includes(code)) return 'Wrong email or password.';
+  switch (code) {
+    case 'auth/invalid-email':
+      return 'Enter a valid email address.';
+    case 'auth/email-already-in-use':
+      return 'This email is already registered. Try signing in.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Wait a few minutes and try again.';
+    case 'auth/network-request-failed':
+      return 'Cannot reach Firebase. Check your internet connection.';
+    default:
+      return err instanceof Error ? err.message : 'Authentication failed.';
+  }
+};
+
 interface AppContextValue {
   currentUser: User | null;
+  /** true while the app checks if Firebase remembered a login from last time */
+  authLoading: boolean;
   users: User[];
   categories: SkillCategory[];
   listings: SkillListing[];
@@ -65,9 +131,9 @@ interface AppContextValue {
   slots: AvailabilitySlot[];
   transactions: Transaction[];
   ratings: Rating[];
-  login: (email: string, password: string) => ActionResult;
-  register: (username: string, email: string, password: string) => ActionResult;
-  logout: () => void;
+  login: (email: string, password: string) => Promise<ActionResult>;
+  register: (username: string, email: string, password: string) => Promise<ActionResult>;
+  logout: () => Promise<void>;
   getListingValuation: (listing: SkillListing) => ValuationBreakdown;
   createListing: (input: CreateListingInput) => ActionResult;
   toggleListingActive: (listingId: string) => ActionResult;
@@ -113,47 +179,135 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const currentUser = users.find((u) => u._id === currentUserId) ?? null;
 
-  const login = (email: string, password: string): ActionResult => {
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || password.length < 4) {
-      return { ok: false, error: 'Enter a valid email and at least 4 characters.' };
-    }
-    const found = users.find((u) => u.email.toLowerCase() === cleanEmail && u.is_active);
-    if (!found) {
-      return { ok: false, error: 'Account not found or inactive. Try demo@skillhood.app or Register.' };
-    }
-    setCurrentUserId(found._id);
-    return { ok: true };
+  const [authLoading, setAuthLoading] = useState(true);
+  // true while login()/register() run, so the listener below doesn't race with them
+  const authBusy = useRef(false);
+
+  // Put the real backend user into the local users list; the other screens still read from it.
+  const applyBackendUser = (apiUser: ApiUser) => {
+    const mapped = mapApiUser(apiUser);
+    setUsers((prev) => [
+      ...prev.filter(
+        (u) => u._id !== mapped._id && u.email.toLowerCase() !== mapped.email.toLowerCase()
+      ),
+      mapped,
+    ]);
+    setCurrentUserId(mapped._id);
   };
 
-  const register = (username: string, email: string, password: string): ActionResult => {
+  // On app start, Firebase tells us if a user is still logged in from last time.
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (authBusy.current) return;
+      if (!fbUser) {
+        setCurrentUserId(null);
+        setAuthLoading(false);
+        return;
+      }
+      try {
+        const data = await apiRequest<{ user: ApiUser }>('/auth/refresh-token', { method: 'POST' });
+        applyBackendUser(data.user);
+      } catch {
+        // Token no longer valid, or no profile in MongoDB -> start logged out
+        await signOut(auth).catch(() => {});
+        setCurrentUserId(null);
+      } finally {
+        setAuthLoading(false);
+      }
+    });
+    return unsubscribe;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const login = async (email: string, password: string): Promise<ActionResult> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      return { ok: false, error: 'Enter your email and password.' };
+    }
+
+    authBusy.current = true;
+    try {
+      // Step 1: Firebase checks the password and gives this device a signed ID token.
+      try {
+        await signInWithEmailAndPassword(auth, cleanEmail, password);
+      } catch (err) {
+        const code = (err as { code?: string })?.code ?? '';
+        if (WRONG_PASSWORD_CODES.includes(code)) {
+          // Tell the backend; it locks the account after 5 failed attempts.
+          try {
+            await apiRequest('/auth/failed-login', {
+              method: 'POST',
+              body: { email: cleanEmail },
+              withAuth: false,
+            });
+          } catch (apiErr) {
+            if (apiErr instanceof ApiError && apiErr.status === 423) {
+              return { ok: false, error: 'Too many failed attempts. Account locked for 15 minutes.' };
+            }
+          }
+        }
+        return { ok: false, error: authErrorMessage(err) };
+      }
+
+      // Step 2: the backend verifies that token and loads the SkillHood profile from MongoDB.
+      try {
+        const data = await apiRequest<{ user: ApiUser }>('/auth/login', { method: 'POST', body: {} });
+        applyBackendUser(data.user);
+        return { ok: true };
+      } catch (err) {
+        await signOut(auth).catch(() => {});
+        return { ok: false, error: authErrorMessage(err) };
+      }
+    } finally {
+      authBusy.current = false;
+    }
+  };
+
+  const register = async (
+    username: string,
+    email: string,
+    password: string
+  ): Promise<ActionResult> => {
     const cleanUser = username.trim();
     const cleanEmail = email.trim().toLowerCase();
     if (cleanUser.length < 3) return { ok: false, error: 'Username must be at least 3 characters.' };
     if (!cleanEmail.includes('@')) return { ok: false, error: 'Enter a valid email address.' };
     if (password.length < 6) return { ok: false, error: 'Password must be at least 6 characters.' };
-    if (users.some((u) => u.email.toLowerCase() === cleanEmail)) {
-      return { ok: false, error: 'This email is already registered.' };
+
+    authBusy.current = true;
+    let created: FirebaseUser | null = null;
+    try {
+      // Step 1: create the login in Firebase. Firebase stores the password; our backend never sees it.
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+      created = cred.user;
+
+      // Step 2: create the matching SkillHood profile (100 starter credits) in MongoDB.
+      const data = await apiRequest<{ user: ApiUser }>('/auth/register', {
+        method: 'POST',
+        body: { username: cleanUser, email: cleanEmail },
+      });
+      applyBackendUser(data.user);
+      return { ok: true };
+    } catch (err) {
+      // If step 2 failed, undo step 1 so the same email can try registering again.
+      if (created) {
+        await deleteUser(created).catch(() => signOut(auth).catch(() => {}));
+      }
+      return { ok: false, error: authErrorMessage(err) };
+    } finally {
+      authBusy.current = false;
     }
-
-    const newUser: User = {
-      _id: `u_${Date.now()}`,
-      firebase_uid: `fb_${Date.now()}`,
-      username: cleanUser,
-      email: cleanEmail,
-      wallet: { available_balance: 100.0, escrow_balance: 0 },
-      reputation_score: 4.0,
-      reputation_factor: 1.33,
-      is_active: true,
-      created_at: new Date().toISOString(),
-    };
-
-    setUsers((prev) => [...prev, newUser]);
-    setCurrentUserId(newUser._id);
-    return { ok: true };
   };
 
-  const logout = () => setCurrentUserId(null);
+  const logout = async (): Promise<void> => {
+    try {
+      await apiRequest('/auth/logout', { method: 'POST', body: {} });
+    } catch {
+      // Even if the backend is unreachable, still sign out on this device.
+    }
+    await signOut(auth).catch(() => {});
+    setCurrentUserId(null);
+  };
 
   const getListingValuation = (listing: SkillListing): ValuationBreakdown => {
     const category = categories.find((c) => c._id === listing.category_id);
@@ -616,6 +770,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : u
       )
     );
+    // TODO: call DELETE /users/me on the backend (still local-only)
+    signOut(auth).catch(() => {});
     setCurrentUserId(null);
     return { ok: true };
   };
@@ -624,6 +780,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     <AppContext.Provider
       value={{
         currentUser,
+        authLoading,
         users,
         categories,
         listings,

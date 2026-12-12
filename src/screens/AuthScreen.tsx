@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -15,14 +16,23 @@ export const AuthScreen: React.FC = () => {
   const { login, register } = useApp();
   const [isRegister, setIsRegister] = useState(false);
   const [username, setUsername] = useState('');
-  const [email, setEmail] = useState('demo@skillhood.app');
-  const [password, setPassword] = useState('123456');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (submitting) return;
     setError(null);
-    const result = isRegister ? register(username, email, password) : login(email, password);
-    if (!result.ok) setError(result.error ?? 'Authentication failed.');
+    setSubmitting(true);
+    const result = isRegister
+      ? await register(username, email, password)
+      : await login(email, password);
+    // On success this screen disappears (navigator switches to Main), so only update state on failure.
+    if (!result.ok) {
+      setError(result.error ?? 'Authentication failed.');
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -65,8 +75,16 @@ export const AuthScreen: React.FC = () => {
 
         {error && <Text style={styles.error}>{error}</Text>}
 
-        <Pressable style={styles.button} onPress={handleSubmit}>
-          <Text style={styles.buttonText}>{isRegister ? 'Register' : 'Sign In'}</Text>
+        <Pressable
+          style={[styles.button, submitting && styles.buttonDisabled]}
+          onPress={handleSubmit}
+          disabled={submitting}
+        >
+          {submitting ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={styles.buttonText}>{isRegister ? 'Register' : 'Sign In'}</Text>
+          )}
         </Pressable>
 
         <Pressable onPress={() => { setError(null); setIsRegister(!isRegister); }}>
@@ -126,6 +144,9 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     borderRadius: radius.sm,
     alignItems: 'center',
+  },
+  buttonDisabled: {
+    opacity: 0.7,
   },
   buttonText: {
     color: '#FFFFFF',

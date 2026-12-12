@@ -2,6 +2,7 @@ import React from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { ActivityIndicator, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { AppHeader } from '../components/AppHeader';
@@ -46,7 +47,16 @@ const MainTabs: React.FC = () => (
 );
 
 export const RootNavigator: React.FC = () => {
-  const { currentUser } = useApp();
+  const { currentUser, authLoading } = useApp();
+
+  // While Firebase checks for a saved login, show a spinner instead of flashing the login screen.
+  if (authLoading) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}>
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
 
   return (
     <NavigationContainer>
