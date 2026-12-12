@@ -25,6 +25,26 @@ export function isValidServiceTransition(from: ServiceStatus, to: ServiceStatus)
 }
 
 export class ServiceExchangeController {
+  /** GET /serviceexchanges -> every service request the caller asked for or provides, any status. */
+  static async listMyServiceRequests(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) throw new UnauthorizedError();
+      const requests = await ServiceRequest.find({
+        $or: [{ provider_id: userId }, { requester_id: userId }],
+      })
+        .sort({ created_at: -1 })
+        .limit(200)
+        .populate('skill_id', 'title exchange_type tier_level')
+        .populate('requester_id', 'username avatar_url reputation_score')
+        .populate('provider_id', 'username avatar_url reputation_score')
+        .lean();
+      res.status(200).json({ service_requests: requests });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async createServiceRequest(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const requesterId = req.user?.userId;

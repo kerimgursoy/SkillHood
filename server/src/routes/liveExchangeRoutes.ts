@@ -19,6 +19,7 @@ const bookSessionSchema = z.object({
 const exchangeIdParams = z.object({ exchangeId: objectIdSchema });
 
 router.post('/', verifyToken, validateRequest({ body: bookSessionSchema }), LiveExchangeController.bookSession);
+router.get('/', verifyToken, LiveExchangeController.listMySessions);
 router.get(
   '/:exchangeId',
   verifyToken,

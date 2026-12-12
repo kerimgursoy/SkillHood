@@ -23,6 +23,21 @@ export class FirebaseService {
     await admin.auth().revokeRefreshTokens(firebaseUid);
   }
 
+  /**
+   * Permanently removes the Firebase Auth account (email + password hash) for KVKK/GDPR erasure.
+   * Deleting a user also invalidates their refresh tokens.
+   */
+  static async deleteUser(firebaseUid: string): Promise<void> {
+    const admin = getFirebaseAdmin();
+    try {
+      await admin.auth().deleteUser(firebaseUid);
+    } catch (err) {
+      // Already gone (e.g. a retry after a partial failure) -> nothing left to erase.
+      if ((err as { code?: string })?.code === 'auth/user-not-found') return;
+      throw err;
+    }
+  }
+
   static async disableUser(firebaseUid: string): Promise<void> {
     const admin = getFirebaseAdmin();
     await admin.auth().revokeRefreshTokens(firebaseUid);

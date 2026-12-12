@@ -159,7 +159,7 @@ interface AppContextValue {
   deleteAvailabilitySlot: (slotId: string) => ActionResult;
   updateProfile: (username: string, bio: string) => ActionResult;
   exportUserData: () => UserDataExport | null;
-  deleteAccount: () => ActionResult;
+  deleteAccount: () => Promise<ActionResult>;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -752,9 +752,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
-  const deleteAccount = (): ActionResult => {
+  const deleteAccount = async (): Promise<ActionResult> => {
     if (!currentUser) return { ok: false, error: 'You must be signed in.' };
     const uid = currentUser._id;
+
+    // Backend does the real work in one MongoDB transaction: cancels open sessions and
+    // refunds escrow, unlists skills, anonymizes the profile, then disables the Firebase login.
+    try {
+      await apiRequest('/users/me', { method: 'DELETE' });
+    } catch (err) {
+      // Nothing was deleted (transaction rolled back) -> keep the user signed in and show why.
+      return { ok: false, error: authErrorMessage(err) };
+    }
 
     setListings((prev) => prev.map((l) => (l.user_id === uid ? { ...l, is_active: false } : l)));
     setUsers((prev) =>
@@ -770,8 +779,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : u
       )
     );
-    // TODO: call DELETE /users/me on the backend (still local-only)
-    signOut(auth).catch(() => {});
+    await signOut(auth).catch(() => {});
     setCurrentUserId(null);
     return { ok: true };
   };

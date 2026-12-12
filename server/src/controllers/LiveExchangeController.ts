@@ -120,6 +120,26 @@ export class LiveExchangeController {
     }
   }
 
+  /** GET /liveexchanges -> every live session the caller teaches or attends, any status. */
+  static async listMySessions(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) throw new UnauthorizedError();
+      const sessions = await LiveSession.find({
+        $or: [{ teacher_id: userId }, { learner_id: userId }],
+      })
+        .sort({ scheduled_start: -1 })
+        .limit(200)
+        .populate('skill_id', 'title exchange_type tier_level')
+        .populate('teacher_id', 'username avatar_url reputation_score')
+        .populate('learner_id', 'username avatar_url reputation_score')
+        .lean();
+      res.status(200).json({ live_sessions: sessions });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async getSession(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const liveSession = res.locals.exchange as ILiveSession;

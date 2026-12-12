@@ -33,6 +33,7 @@ router.post(
   validateRequest({ body: createServiceSchema }),
   ServiceExchangeController.createServiceRequest
 );
+router.get('/', verifyToken, ServiceExchangeController.listMyServiceRequests);
 router.get(
   '/:serviceId',
   verifyToken,

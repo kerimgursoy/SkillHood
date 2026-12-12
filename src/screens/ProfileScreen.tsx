@@ -61,12 +61,23 @@ export const ProfileScreen: React.FC = () => {
     showToast('GDPR / KVKK data archive generated.');
   };
 
-  const handleDeleteAccount = () => {
+  const [deleting, setDeleting] = useState(false);
+
+  const handleDeleteAccount = async () => {
     if (!confirmDelete) {
       setConfirmDelete(true);
       return;
     }
-    deleteAccount();
+    if (deleting) return;
+    setError(null);
+    setDeleting(true);
+    const res = await deleteAccount();
+    // On success the app returns to the login screen, so only handle failure here.
+    if (!res.ok) {
+      setError(res.error ?? 'Could not delete account.');
+      setDeleting(false);
+      setConfirmDelete(false);
+    }
   };
 
   return (
@@ -148,9 +159,13 @@ export const ProfileScreen: React.FC = () => {
           </View>
         )}
 
-        <Pressable style={styles.outlineDangerBtn} onPress={handleDeleteAccount}>
+        <Pressable style={styles.outlineDangerBtn} onPress={handleDeleteAccount} disabled={deleting}>
           <Text style={styles.outlineDangerText}>
-            {confirmDelete ? 'Tap Again to Permanently Anonymize Account' : 'Delete My Account'}
+            {deleting
+              ? 'Deleting account...'
+              : confirmDelete
+                ? 'Tap Again to Permanently Anonymize Account'
+                : 'Delete My Account'}
           </Text>
         </Pressable>
 

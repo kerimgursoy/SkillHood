@@ -258,10 +258,10 @@ export class UserController {
         );
       });
 
-      await FirebaseService.disableUser(authUser.firebaseUid);
+      await FirebaseService.deleteUser(authUser.firebaseUid);
 
       res.status(200).json({
-        message: 'Account PII anonymized, active skills unlisted, and Firebase Auth disabled.',
+        message: 'Account PII anonymized, active skills unlisted, and Firebase Auth account deleted.',
       });
     } catch (err) {
       next(err);

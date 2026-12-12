@@ -42,7 +42,7 @@ export async function teardownTestDb(): Promise<void> {
 export function mockFirebaseService(): {
   verifySpy: jest.SpyInstance;
   revokeSpy: jest.SpyInstance;
-  disableSpy: jest.SpyInstance;
+  deleteSpy: jest.SpyInstance;
   pushSpy: jest.SpyInstance;
 } {
   revokedTokens.clear();
@@ -77,8 +77,8 @@ export function mockFirebaseService(): {
       }
     });
 
-  const disableSpy = jest
-    .spyOn(FirebaseService, 'disableUser')
+  const deleteSpy = jest
+    .spyOn(FirebaseService, 'deleteUser')
     .mockImplementation(async (uid: string) => {
       disabledUids.add(uid);
     });
@@ -87,5 +87,5 @@ export function mockFirebaseService(): {
     .spyOn(FirebaseService, 'sendPushNotification')
     .mockResolvedValue(undefined);
 
-  return { verifySpy, revokeSpy, disableSpy, pushSpy };
+  return { verifySpy, revokeSpy, deleteSpy, pushSpy };
 }

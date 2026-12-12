@@ -11,24 +11,44 @@ import {
 } from './models';
 
 export async function seedDatabase(): Promise<void> {
+  // Only remove the previous SAMPLE data (sample users have firebase_uid "fb_..."),
+  // so real accounts created through Firebase sign-up survive a re-seed.
+  const sampleUsers = await User.find({ firebase_uid: /^fb_/ }).select('_id').lean();
+  const sampleIds = sampleUsers.map((u) => u._id);
   await Promise.all([
-    User.deleteMany({}),
-    SkillCategory.deleteMany({}),
-    SkillListing.deleteMany({}),
-    LiveSession.deleteMany({}),
-    ServiceRequest.deleteMany({}),
-    AvailabilitySlot.deleteMany({}),
-    Transaction.deleteMany({}),
-    Rating.deleteMany({}),
+    SkillListing.deleteMany({ user_id: { $in: sampleIds } }),
+    LiveSession.deleteMany({
+      $or: [{ teacher_id: { $in: sampleIds } }, { learner_id: { $in: sampleIds } }],
+    }),
+    ServiceRequest.deleteMany({
+      $or: [{ provider_id: { $in: sampleIds } }, { requester_id: { $in: sampleIds } }],
+    }),
+    AvailabilitySlot.deleteMany({ user_id: { $in: sampleIds } }),
+    Transaction.deleteMany({
+      $or: [{ sender_id: { $in: sampleIds } }, { receiver_id: { $in: sampleIds } }],
+    }),
+    Rating.deleteMany({ $or: [{ rater_id: { $in: sampleIds } }, { ratee_id: { $in: sampleIds } }] }),
   ]);
+  await User.deleteMany({ _id: { $in: sampleIds } });
 
-  const categories = await SkillCategory.insertMany([
+  // Upsert by name instead of delete+insert: categories keep the same _id across re-seeds,
+  // so listings that real users created don't point at a category that no longer exists.
+  const categoryData = [
     { name: 'Programming', base_skill_value: 1.6, description: 'Software & web dev' },
     { name: 'Music', base_skill_value: 1.3, description: 'Instruments & theory' },
     { name: 'Gardening', base_skill_value: 1.0, description: 'Plant care & pruning' },
     { name: 'Design', base_skill_value: 1.4, description: 'UI/UX & graphics' },
     { name: 'Language', base_skill_value: 1.2, description: 'Conversation & language coaching' },
-  ]);
+  ];
+  const categories = await Promise.all(
+    categoryData.map((c) =>
+      SkillCategory.findOneAndUpdate(
+        { name: c.name },
+        { $set: c },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+      ).orFail()
+    )
+  );
 
   const [progCat, musicCat, gardenCat, designCat] = categories;
 

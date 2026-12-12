@@ -184,7 +184,7 @@ describe('Integration: Authentication & Privacy (AUTH-001..004, PRIV-001..004)',
       .delete('/api/users/me')
       .set('Authorization', 'Bearer token-alice');
     expect(delRes.status).toBe(200);
-    expect(spies.disableSpy).toHaveBeenCalledWith('fb_alice');
+    expect(spies.deleteSpy).toHaveBeenCalledWith('fb_alice');
 
     const anonymized = await User.findById(aliceReg.body.user._id).lean();
     expect(anonymized?.is_active).toBe(false);
