@@ -129,6 +129,13 @@ describe('Integration: Service Exchanges & Ratings (SERV-001..005, REPU-001..003
       .set('Authorization', 'Bearer token-alice');
     expect(providerSignOff.status).toBe(403);
 
+    // Task is COMPLETED (delivered) but not yet approved/paid -> rating refused
+    const unpaidRating = await request(app)
+      .post('/api/ratings')
+      .set('Authorization', 'Bearer token-bob')
+      .send({ exchange_id: serviceId, exchange_type: 'SERVICE', rating: 4 });
+    expect(unpaidRating.status).toBe(400);
+
     // Requester signs off -> credits settle
     const signOff = await request(app)
       .post(`/api/serviceexchanges/${serviceId}/sign-off`)
@@ -172,6 +179,13 @@ describe('Integration: Service Exchanges & Ratings (SERV-001..005, REPU-001..003
     expect(outsiderRate.status).toBe(403);
 
     // Public ratings endpoint exposes no private data (email/wallet)
+    // Bob's "given" list contains this exchange; Alice (who has not rated yet) has none
+    const bobGiven = await request(app).get('/api/ratings/mine').set('Authorization', 'Bearer token-bob');
+    expect(bobGiven.status).toBe(200);
+    expect(bobGiven.body.ratings.map((r: { exchange_id: string }) => String(r.exchange_id))).toContain(serviceId);
+    const aliceGiven = await request(app).get('/api/ratings/mine').set('Authorization', 'Bearer token-alice');
+    expect(aliceGiven.body.ratings).toHaveLength(0);
+
     const publicRatings = await request(app).get(`/api/ratings/user/${alice._id}`);
     expect(publicRatings.status).toBe(200);
     expect(publicRatings.body.distribution['5']).toBe(1);

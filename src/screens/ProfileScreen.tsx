@@ -25,6 +25,7 @@ export const ProfileScreen: React.FC = () => {
     deleteAccount,
     transactions,
     refreshWallet,
+    refreshMe,
   } = useApp();
   const navigation = useNavigation();
 
@@ -32,6 +33,7 @@ export const ProfileScreen: React.FC = () => {
   useFocusEffect(
     useCallback(() => {
       refreshWallet();
+      refreshMe(); // reputation may have changed because someone rated me
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
   );

@@ -15,6 +15,7 @@ const submitRatingSchema = z.object({
 });
 
 router.post('/', verifyToken, validateRequest({ body: submitRatingSchema }), ReputationController.submitRating);
+router.get('/mine', verifyToken, ReputationController.getMyGivenRatings);
 router.get(
   '/user/:userId',
   validateRequest({ params: z.object({ userId: objectIdSchema }) }),

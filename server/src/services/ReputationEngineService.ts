@@ -1,5 +1,5 @@
 import { Types } from 'mongoose';
-import { ExchangeType, LiveSession, Rating, ServiceRequest, User } from '../models';
+import { ExchangeType, LiveSession, Rating, ServiceRequest, Transaction, User } from '../models';
 import { ConflictError, ForbiddenError, NotFoundError, BadRequestError } from '../utils/errors';
 import { clamp, round2 } from '../utils/math';
 import { CREDIT_CONSTANTS } from './CreditEngineService';
@@ -106,6 +106,15 @@ export class ReputationEngineService {
       if (serviceReq.status !== 'COMPLETED') {
         throw new BadRequestError('Exchange must be completed before submitting a rating.');
       }
+      // The provider can mark a task COMPLETED ("delivered") before the requester approves it,
+      // so status alone is not enough: only rate once the escrow was actually paid out.
+      const paid = await Transaction.exists({
+        reference_exchange_id: serviceReq._id,
+        status: 'COMPLETED',
+      });
+      if (!paid) {
+        throw new BadRequestError('You can rate this task once it has been approved and paid.');
+      }
       const requesterId = serviceReq.requester_id.toString();
       const providerId = serviceReq.provider_id.toString();
       if (raterId !== requesterId && raterId !== providerId) {
@@ -135,6 +144,14 @@ export class ReputationEngineService {
     const updatedStats = await this.recalculateAgedUserScore(rateeId);
 
     return { rating: createdRating, updatedStats };
+  }
+
+  /** Ratings the user has GIVEN (so the app knows which exchanges are already rated). */
+  static async getRatingsGivenBy(raterId: string) {
+    return Rating.find({ rater_id: raterId })
+      .sort({ created_at: -1 })
+      .select('exchange_id exchange_type ratee_id score feedback created_at')
+      .lean();
   }
 
   static async getUserPublicRatings(userId: string) {

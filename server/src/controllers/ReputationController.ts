@@ -32,6 +32,18 @@ export class ReputationController {
     }
   }
 
+  /** GET /ratings/mine -> ratings I have given */
+  static async getMyGivenRatings(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const raterId = req.user?.userId;
+      if (!raterId) throw new UnauthorizedError();
+      const ratings = await ReputationEngineService.getRatingsGivenBy(raterId);
+      res.status(200).json({ ratings });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async getUserRatings(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const data = await ReputationEngineService.getUserPublicRatings(String(req.params.userId));

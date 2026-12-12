@@ -24,6 +24,7 @@ export const RatingModal: React.FC<Props> = ({ target, onClose, onSuccess }) => 
   const [score, setScore] = useState(5);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     setScore(5);
@@ -33,19 +34,23 @@ export const RatingModal: React.FC<Props> = ({ target, onClose, onSuccess }) => 
 
   if (!target) return null;
 
-  const handleSubmit = () => {
-    const res = submitRating(
+  const handleSubmit = async () => {
+    if (submitting) return;
+    setError(null);
+    setSubmitting(true);
+    const res = await submitRating(
       target.rateeId,
       target.exchangeType,
       target.exchangeId,
       score,
       feedback
     );
+    setSubmitting(false);
     if (!res.ok) {
       setError(res.error ?? 'Could not submit rating.');
       return;
     }
-    onSuccess(`Rated @${target.rateeName} (${score}/5). Aging reputation factor updated.`);
+    onSuccess(`Rated @${target.rateeName} (${score}/5). Their reputation was recalculated.`);
     onClose();
   };
 
@@ -84,8 +89,8 @@ export const RatingModal: React.FC<Props> = ({ target, onClose, onSuccess }) => 
             <Pressable style={styles.cancelBtn} onPress={onClose}>
               <Text style={styles.cancelText}>Later</Text>
             </Pressable>
-            <Pressable style={styles.submitBtn} onPress={handleSubmit}>
-              <Text style={styles.submitText}>Submit Rating</Text>
+            <Pressable style={styles.submitBtn} onPress={handleSubmit} disabled={submitting}>
+              <Text style={styles.submitText}>{submitting ? 'Submitting...' : 'Submit Rating'}</Text>
             </Pressable>
           </View>
         </View>

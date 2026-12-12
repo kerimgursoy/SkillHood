@@ -267,6 +267,16 @@ const collectPeople = (refs: ApiPerson[], into: Map<string, User>) => {
   }
 };
 
+interface ApiGivenRating {
+  _id: string;
+  exchange_id: string;
+  exchange_type: ExchangeType;
+  ratee_id: string;
+  score: number;
+  feedback?: string;
+  created_at: string;
+}
+
 const WRONG_PASSWORD_CODES = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'];
 
 // Turn Firebase error codes into messages a user understands
@@ -350,7 +360,9 @@ interface AppContextValue {
     exchangeId: string,
     score: number,
     feedback: string
-  ) => ActionResult;
+  ) => Promise<ActionResult>;
+  /** Reload my own profile (e.g. reputation after someone rated me) */
+  refreshMe: () => Promise<void>;
   addAvailabilitySlot: (startIso: string, endIso: string) => Promise<ActionResult>;
   deleteAvailabilitySlot: (slotId: string) => Promise<ActionResult>;
   scheduleLoading: boolean;
@@ -571,9 +583,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setExchangesLoading(true);
     setExchangesError(null);
     try {
-      const [liveData, serviceData] = await Promise.all([
+      const [liveData, serviceData, givenData] = await Promise.all([
         apiRequest<{ live_sessions: ApiLiveSession[] }>('/liveexchanges'),
         apiRequest<{ service_requests: ApiServiceRequest[] }>('/serviceexchanges'),
+        // Which exchanges I already rated -> hides the "Rate" button on those cards
+        apiRequest<{ ratings: ApiGivenRating[] }>('/ratings/mine'),
       ]);
       if (seq !== exchangesRequestSeq.current) return;
 
@@ -586,6 +600,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       setLiveSessions(liveData.live_sessions.map(mapApiLiveSession));
       setServiceRequests(serviceData.service_requests.map(mapApiServiceRequest));
+      setRatings(
+        givenData.ratings.map((r) => ({
+          _id: String(r._id),
+          rater_id: currentUserId,
+          ratee_id: String(r.ratee_id),
+          exchange_type: r.exchange_type,
+          exchange_id: String(r.exchange_id),
+          score: r.score,
+          decay_weight: 1,
+          feedback: r.feedback ?? '',
+          created_at: new Date(r.created_at).toISOString(),
+        }))
+      );
     } catch (err) {
       if (seq === exchangesRequestSeq.current) {
         setExchangesError(err instanceof Error ? err.message : 'Could not load your exchanges.');
@@ -1039,43 +1066,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  const submitRating = (
-    rateeId: string,
+  const submitRating = async (
+    _rateeId: string,
     exchangeType: ExchangeType,
     exchangeId: string,
     score: number,
     feedback: string
-  ): ActionResult => {
+  ): Promise<ActionResult> => {
     if (!currentUser) return { ok: false, error: 'You must be signed in.' };
-    if (score < 1 || score > 5) return { ok: false, error: 'Rating score must be between 1 and 5.' };
-
-    const nowIso = new Date().toISOString();
-    const newRating: Rating = {
-      _id: `r_${Date.now()}`,
-      rater_id: currentUser._id,
-      ratee_id: rateeId,
-      exchange_type: exchangeType,
-      exchange_id: exchangeId,
-      score,
-      decay_weight: round2(computeAgingWeight(nowIso)),
-      feedback: feedback.trim(),
-      created_at: nowIso,
-    };
-
-    const updatedRatings = [newRating, ...ratings];
-    const targetRatings = updatedRatings.filter((r) => r.ratee_id === rateeId);
-    const agedScore = calculateAgedScore(targetRatings);
-    const repFactor = computeReputationFactor(agedScore);
-
-    setRatings(updatedRatings);
-    setUsers((prev) =>
-      prev.map((u) =>
-        u._id === rateeId
-          ? { ...u, reputation_score: agedScore, reputation_factor: repFactor }
-          : u
-      )
-    );
+    if (!Number.isInteger(score) || score < 1 || score > 5) {
+      return { ok: false, error: 'Choose between 1 and 5 stars.' };
+    }
+    const text = feedback.trim();
+    if (text.length > 1000) return { ok: false, error: 'Feedback can be at most 1000 characters.' };
+    try {
+      // The server decides WHO is rated (the other participant), checks the exchange is finished
+      // and paid, then recalculates that person's aging reputation score.
+      await apiRequest('/ratings', {
+        method: 'POST',
+        body: { exchange_id: exchangeId, exchange_type: exchangeType, rating: score, feedback: text },
+      });
+    } catch (err) {
+      await refreshExchanges(); // e.g. 409: already rated from another device -> hide the button
+      if (err instanceof ApiError && err.status === 409) {
+        return { ok: false, error: 'You have already rated this exchange.' };
+      }
+      return { ok: false, error: authErrorMessage(err) };
+    }
+    // The other person's reputation changed -> reload marketplace (it shows provider ratings).
+    await Promise.all([refreshExchanges(), refreshMarketplace()]);
     return { ok: true };
+  };
+
+  const refreshMe = async (): Promise<void> => {
+    if (!currentUserId) return;
+    try {
+      const data = await apiRequest<{ user: ApiUser }>('/users/me');
+      const fresh = mapApiUser(data.user);
+      setUsers((prev) => prev.map((u) => (u._id === fresh._id ? { ...u, ...fresh } : u)));
+    } catch {
+      // Not critical: the old values stay on screen.
+    }
   };
 
   const addAvailabilitySlot = async (startIso: string, endIso: string): Promise<ActionResult> => {
@@ -1241,6 +1272,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         raiseServiceDispute,
         withdrawServiceRequest,
         submitRating,
+        refreshMe,
         addAvailabilitySlot,
         deleteAvailabilitySlot,
         updateProfile,
