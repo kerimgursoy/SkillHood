@@ -13,6 +13,19 @@ export const MOCK_FIREBASE_USERS: Record<
   'token-charlie': { uid: 'fb_charlie', email: 'charlie@skillhood.app', name: 'Charlie' },
 };
 
+/**
+ * ISO time `dayOffset` days after a base day that is always ~30 days in the future,
+ * so tests never start failing just because the calendar moved past a hard-coded date.
+ */
+export function futureIso(dayOffset: number, hhmm: string): string {
+  const base = new Date();
+  base.setUTCHours(0, 0, 0, 0);
+  base.setUTCDate(base.getUTCDate() + 30 + dayOffset);
+  const [h, m] = hhmm.split(':').map(Number);
+  base.setUTCHours(h, m, 0, 0);
+  return base.toISOString();
+}
+
 export const revokedTokens = new Set<string>();
 export const disabledUids = new Set<string>();
 

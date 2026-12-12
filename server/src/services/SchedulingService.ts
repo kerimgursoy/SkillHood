@@ -15,6 +15,10 @@ export class SchedulingService {
     if (endTime <= startTime) {
       throw new BadRequestError('Slot end_time must be after start_time.');
     }
+    // A slot in the past could never really happen, but could still be "booked" and paid for.
+    if (startTime.getTime() <= Date.now()) {
+      throw new BadRequestError('Slot start_time must be in the future.');
+    }
 
     const overlappingSlot = await AvailabilitySlot.findOne({
       user_id: userId,

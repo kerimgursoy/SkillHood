@@ -9,7 +9,7 @@ import {
   User,
 } from '../../src/models';
 import { CreditEngineService, runInTransaction } from '../../src/services/CreditEngineService';
-import { clearTestDb, mockFirebaseService, setupTestDb, teardownTestDb } from './setup';
+import { clearTestDb, mockFirebaseService, setupTestDb, teardownTestDb, futureIso } from './setup';
 
 const app = createApp();
 
@@ -62,8 +62,8 @@ describe('Integration: Live Exchange, Escrow & Credit Integrity (LIVE-001..003, 
 
     const slot = await AvailabilitySlot.create({
       user_id: aliceRes.body.user._id,
-      start_time: new Date('2027-02-01T14:00:00.000Z'),
-      end_time: new Date('2027-02-01T15:00:00.000Z'),
+      start_time: new Date(futureIso(31, '14:00')),
+      end_time: new Date(futureIso(31, '15:00')),
       is_booked: false,
     });
 
@@ -90,13 +90,25 @@ describe('Integration: Live Exchange, Escrow & Credit Integrity (LIVE-001..003, 
     expect(estRes.body.calculation_ms).toBeLessThan(100);
     const expectedAmount = estRes.body.breakdown.total_credits;
 
+    // Booking in the past -> 400
+    const pastBook = await request(app)
+      .post('/api/liveexchanges')
+      .set('Authorization', 'Bearer token-bob')
+      .send({
+        skill_id: listing._id.toString(),
+        slot_id: slot._id.toString(),
+        scheduled_start: futureIso(-60, '14:00'),
+        duration_minutes: 60,
+      });
+    expect(pastBook.status).toBe(400);
+
     // Booking at unavailable time -> 409
     const badBook = await request(app)
       .post('/api/liveexchanges')
       .set('Authorization', 'Bearer token-bob')
       .send({
         skill_id: listing._id.toString(),
-        scheduled_start: '2027-02-02T14:00:00.000Z',
+        scheduled_start: futureIso(32, '14:00'),
         duration_minutes: 60,
       });
     expect(badBook.status).toBe(409);
@@ -108,7 +120,7 @@ describe('Integration: Live Exchange, Escrow & Credit Integrity (LIVE-001..003, 
       .send({
         skill_id: listing._id.toString(),
         slot_id: slot._id.toString(),
-        scheduled_start: '2027-02-01T14:00:00.000Z',
+        scheduled_start: futureIso(31, '14:00'),
         duration_minutes: 60,
       });
     expect(bookRes.status).toBe(201);
@@ -212,7 +224,7 @@ describe('Integration: Live Exchange, Escrow & Credit Integrity (LIVE-001..003, 
       .send({
         skill_id: listing._id.toString(),
         slot_id: slot._id.toString(),
-        scheduled_start: '2027-02-01T14:00:00.000Z',
+        scheduled_start: futureIso(31, '14:00'),
         duration_minutes: 60,
       });
     const exchangeId = bookRes.body.live_session._id;
@@ -244,8 +256,8 @@ describe('Integration: Live Exchange, Escrow & Credit Integrity (LIVE-001..003, 
     await User.findByIdAndUpdate(bob._id, { $set: { 'wallet.available_balance': 10 } });
     await AvailabilitySlot.create({
       user_id: alice._id,
-      start_time: new Date('2027-02-03T14:00:00.000Z'),
-      end_time: new Date('2027-02-03T15:00:00.000Z'),
+      start_time: new Date(futureIso(33, '14:00')),
+      end_time: new Date(futureIso(33, '15:00')),
       is_booked: false,
     });
 
@@ -257,7 +269,7 @@ describe('Integration: Live Exchange, Escrow & Credit Integrity (LIVE-001..003, 
         .set('Authorization', 'Bearer token-bob')
         .send({
           skill_id: listing._id.toString(),
-          scheduled_start: '2027-02-01T14:00:00.000Z',
+          scheduled_start: futureIso(31, '14:00'),
           duration_minutes: 60,
         }),
       request(app)
@@ -265,7 +277,7 @@ describe('Integration: Live Exchange, Escrow & Credit Integrity (LIVE-001..003, 
         .set('Authorization', 'Bearer token-bob')
         .send({
           skill_id: listing._id.toString(),
-          scheduled_start: '2027-02-03T14:00:00.000Z',
+          scheduled_start: futureIso(33, '14:00'),
           duration_minutes: 60,
         }),
     ]);

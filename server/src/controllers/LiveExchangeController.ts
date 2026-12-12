@@ -43,6 +43,9 @@ export class LiveExchangeController {
 
       const startDate = new Date(scheduled_start);
       const endDate = new Date(startDate.getTime() + duration_minutes * 60_000);
+      if (startDate.getTime() <= Date.now()) {
+        throw new BadRequestError('A session must be booked for a future time.');
+      }
 
       const breakdown = await CreditEngineService.calculateCreditValue(
         skill_id,

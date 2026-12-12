@@ -30,11 +30,30 @@ export class SchedulingController {
     }
   }
 
+  /** GET /scheduling/availability/me -> the caller's own upcoming slots, booked ones included. */
+  static async getMySlots(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) throw new UnauthorizedError();
+      const slots = await AvailabilitySlot.find({
+        user_id: userId,
+        end_time: { $gt: new Date() },
+      })
+        .select('_id user_id start_time end_time is_recurring day_of_week is_booked')
+        .sort({ start_time: 1 })
+        .lean();
+      res.status(200).json({ slots });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async getProviderSlots(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const slots = await AvailabilitySlot.find({
         user_id: req.params.userId,
         is_booked: false,
+        end_time: { $gt: new Date() }, // never offer times that are already over
       })
         .select('_id user_id start_time end_time is_recurring day_of_week is_booked')
         .sort({ start_time: 1 })

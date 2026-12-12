@@ -170,6 +170,22 @@ const mapApiTransaction = (t: ApiTransaction): Transaction => ({
   created_at: t.created_at,
 });
 
+interface ApiSlot {
+  _id: string;
+  user_id: string;
+  start_time: string;
+  end_time: string;
+  is_booked: boolean;
+}
+
+const mapApiSlot = (s: ApiSlot): AvailabilitySlot => ({
+  _id: String(s._id),
+  user_id: String(s.user_id),
+  start_time: new Date(s.start_time).toISOString(),
+  end_time: new Date(s.end_time).toISOString(),
+  is_booked: s.is_booked,
+});
+
 const WRONG_PASSWORD_CODES = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'];
 
 // Turn Firebase error codes into messages a user understands
@@ -236,8 +252,12 @@ interface AppContextValue {
     score: number,
     feedback: string
   ) => ActionResult;
-  addAvailabilitySlot: (startIso: string, endIso: string) => ActionResult;
-  deleteAvailabilitySlot: (slotId: string) => ActionResult;
+  addAvailabilitySlot: (startIso: string, endIso: string) => Promise<ActionResult>;
+  deleteAvailabilitySlot: (slotId: string) => Promise<ActionResult>;
+  scheduleLoading: boolean;
+  scheduleError: string | null;
+  /** Reload my own upcoming slots (booked + open) from the backend */
+  refreshSchedule: () => Promise<void>;
   updateProfile: (username: string, bio: string) => Promise<ActionResult>;
   /** Full archive straight from the backend (GDPR Art. 20 / KVKK) */
   exportUserData: () => Promise<{ ok: true; data: unknown } | { ok: false; error: string }>;
@@ -256,6 +276,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [listingValuations, setListingValuations] = useState<Record<string, ValuationBreakdown>>({});
   const [marketplaceLoading, setMarketplaceLoading] = useState(false);
   const [marketplaceError, setMarketplaceError] = useState<string | null>(null);
+  const [scheduleLoading, setScheduleLoading] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [walletLoading, setWalletLoading] = useState(false);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [listings, setListings] = useState<SkillListing[]>(INITIAL_LISTINGS);
@@ -404,11 +426,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Load real listings and wallet as soon as someone is signed in.
+  const refreshSchedule = async (): Promise<void> => {
+    if (!currentUserId) return;
+    setScheduleLoading(true);
+    setScheduleError(null);
+    try {
+      const data = await apiRequest<{ slots: ApiSlot[] }>('/scheduling/availability/me');
+      const mine = data.slots.map(mapApiSlot);
+      // Replace only MY slots; other providers' slots (loaded when booking) stay.
+      setSlots((prev) => [...prev.filter((s) => s.user_id !== currentUserId), ...mine]);
+    } catch (err) {
+      setScheduleError(err instanceof Error ? err.message : 'Could not load your schedule.');
+    } finally {
+      setScheduleLoading(false);
+    }
+  };
+
+  // Load real listings, wallet and schedule as soon as someone is signed in.
   useEffect(() => {
     if (currentUserId) {
       refreshMarketplace();
       refreshWallet();
+      refreshSchedule();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUserId]);
@@ -882,45 +921,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  const addAvailabilitySlot = (startIso: string, endIso: string): ActionResult => {
+  const addAvailabilitySlot = async (startIso: string, endIso: string): Promise<ActionResult> => {
     if (!currentUser) return { ok: false, error: 'You must be signed in.' };
     const startMs = Date.parse(startIso);
     const endMs = Date.parse(endIso);
+    // Quick checks for instant feedback; the server repeats all of them (including overlap,
+    // which only the server can check reliably because it sees every saved slot).
     if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
       return { ok: false, error: 'Use valid ISO dates (e.g. 2026-12-15T16:00:00Z).' };
     }
-    if (endMs <= startMs) {
-      return { ok: false, error: 'End time must be later than start time.' };
+    if (endMs <= startMs) return { ok: false, error: 'End time must be later than start time.' };
+    if (startMs <= Date.now()) return { ok: false, error: 'The slot must start in the future.' };
+
+    try {
+      await apiRequest('/scheduling/availability', {
+        method: 'POST',
+        body: { start_time: new Date(startMs).toISOString(), end_time: new Date(endMs).toISOString() },
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        return { ok: false, error: 'This slot overlaps with one of your existing slots.' };
+      }
+      return { ok: false, error: authErrorMessage(err) };
     }
-
-    const overlaps = slots.some((s) => {
-      if (s.user_id !== currentUser._id) return false;
-      const sStart = Date.parse(s.start_time);
-      const sEnd = Date.parse(s.end_time);
-      return startMs < sEnd && endMs > sStart;
-    });
-    if (overlaps) {
-      return { ok: false, error: 'This slot overlaps with an existing availability window.' };
-    }
-
-    const newSlot: AvailabilitySlot = {
-      _id: `s_${Date.now()}`,
-      user_id: currentUser._id,
-      start_time: new Date(startMs).toISOString(),
-      end_time: new Date(endMs).toISOString(),
-      is_booked: false,
-    };
-
-    setSlots((prev) => [...prev, newSlot]);
+    await refreshSchedule();
     return { ok: true };
   };
 
-  const deleteAvailabilitySlot = (slotId: string): ActionResult => {
+  const deleteAvailabilitySlot = async (slotId: string): Promise<ActionResult> => {
     if (!currentUser) return { ok: false, error: 'You must be signed in.' };
     const slot = slots.find((s) => s._id === slotId && s.user_id === currentUser._id);
     if (!slot) return { ok: false, error: 'Slot not found.' };
     if (slot.is_booked) return { ok: false, error: 'Booked slots cannot be deleted.' };
 
+    try {
+      await apiRequest(`/scheduling/availability/${slotId}`, { method: 'DELETE' });
+    } catch (err) {
+      // 409 = someone booked it in the meantime; reload so the screen shows BOOKED.
+      if (err instanceof ApiError && err.status === 409) {
+        await refreshSchedule();
+        return { ok: false, error: 'This slot was just booked, so it can no longer be deleted.' };
+      }
+      return { ok: false, error: authErrorMessage(err) };
+    }
     setSlots((prev) => prev.filter((s) => s._id !== slotId));
     return { ok: true };
   };
@@ -1007,6 +1050,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         walletLoading,
         walletError,
         refreshWallet,
+        scheduleLoading,
+        scheduleError,
+        refreshSchedule,
         users,
         categories,
         listings,

@@ -19,6 +19,8 @@ router.post(
   validateRequest({ body: addAvailabilitySchema }),
   SchedulingController.addAvailability
 );
+// Must stay above '/availability/:userId' so "me" is not read as a user id.
+router.get('/availability/me', verifyToken, SchedulingController.getMySlots);
 router.get(
   '/availability/:userId',
   validateRequest({ params: z.object({ userId: objectIdSchema }) }),

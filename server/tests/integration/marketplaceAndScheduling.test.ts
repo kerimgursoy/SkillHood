@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { createApp } from '../../src/app';
 import { AvailabilitySlot, SkillCategory } from '../../src/models';
-import { clearTestDb, mockFirebaseService, setupTestDb, teardownTestDb } from './setup';
+import { clearTestDb, mockFirebaseService, setupTestDb, teardownTestDb, futureIso } from './setup';
 
 const app = createApp();
 
@@ -130,8 +130,8 @@ describe('Integration: Marketplace & Scheduling (SKILL-001..004, SCHD-001..003)'
       .set('Authorization', 'Bearer token-alice')
       .send({ username: 'alice_k', email: 'alice@skillhood.app' });
 
-    const start = '2027-01-10T10:00:00.000Z';
-    const end = '2027-01-10T11:00:00.000Z';
+    const start = futureIso(9, '10:00');
+    const end = futureIso(9, '11:00');
 
     // Invalid range (end before start)
     const badRange = await request(app)
@@ -153,8 +153,8 @@ describe('Integration: Marketplace & Scheduling (SKILL-001..004, SCHD-001..003)'
       .post('/api/scheduling/availability')
       .set('Authorization', 'Bearer token-alice')
       .send({
-        start_time: '2027-01-10T10:30:00.000Z',
-        end_time: '2027-01-10T11:30:00.000Z',
+        start_time: futureIso(9, '10:30'),
+        end_time: futureIso(9, '11:30'),
       });
     expect(overlapRes.status).toBe(409);
 
@@ -165,8 +165,27 @@ describe('Integration: Marketplace & Scheduling (SKILL-001..004, SCHD-001..003)'
     expect(listRes.status).toBe(200);
     expect(listRes.body.slots).toHaveLength(1);
 
+    // Slot in the past -> 400
+    const pastRes = await request(app)
+      .post('/api/scheduling/availability')
+      .set('Authorization', 'Bearer token-alice')
+      .send({ start_time: futureIso(-60, '10:00'), end_time: futureIso(-60, '11:00') });
+    expect(pastRes.status).toBe(400);
+
     // Mark booked -> deletion rejected
     await AvailabilitySlot.findByIdAndUpdate(slotId, { $set: { is_booked: true } });
+
+    // Public list hides booked slots, but the owner still sees it in /me with is_booked
+    const publicAfterBook = await request(app).get(
+      `/api/scheduling/availability/${alice.body.user._id}`
+    );
+    expect(publicAfterBook.body.slots).toHaveLength(0);
+    const mineRes = await request(app)
+      .get('/api/scheduling/availability/me')
+      .set('Authorization', 'Bearer token-alice');
+    expect(mineRes.status).toBe(200);
+    expect(mineRes.body.slots).toHaveLength(1);
+    expect(mineRes.body.slots[0].is_booked).toBe(true);
     const delBooked = await request(app)
       .delete(`/api/scheduling/availability/${slotId}`)
       .set('Authorization', 'Bearer token-alice');

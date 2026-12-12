@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
+  RefreshControl,
   StyleSheet,
   Text,
   TextInput,
@@ -12,21 +13,47 @@ import { useApp } from '../context/AppContext';
 import { AvailabilitySlot } from '../types/models';
 import { colors, radius, spacing } from '../theme/theme';
 
+function defaultSlot(): { start: string; end: string } {
+  const start = new Date();
+  start.setUTCDate(start.getUTCDate() + 1);
+  start.setUTCMinutes(0, 0, 0);
+  start.setUTCHours(start.getUTCHours() + 1);
+  const end = new Date(start.getTime() + 60 * 60 * 1000);
+  // Drop milliseconds: "2026-12-13T10:00:00Z" is easier to read and edit than "...:00.000Z"
+  return { start: start.toISOString().replace('.000Z', 'Z'), end: end.toISOString().replace('.000Z', 'Z') };
+}
+
 export const ScheduleScreen: React.FC = () => {
-  const { currentUser, slots, addAvailabilitySlot, deleteAvailabilitySlot } = useApp();
-  const [startInput, setStartInput] = useState('2026-12-15T16:00:00Z');
-  const [endInput, setEndInput] = useState('2026-12-15T17:00:00Z');
+  const {
+    currentUser,
+    slots,
+    addAvailabilitySlot,
+    deleteAvailabilitySlot,
+    scheduleLoading,
+    scheduleError,
+    refreshSchedule,
+  } = useApp();
+  // Default suggestion: tomorrow, next full hour, 1 hour long (always in the future).
+  const [startInput, setStartInput] = useState(() => defaultSlot().start);
+  const [endInput, setEndInput] = useState(() => defaultSlot().end);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
 
   const mySlots = useMemo(
-    () => slots.filter((s) => s.user_id === currentUser?._id),
+    () =>
+      slots
+        .filter((s) => s.user_id === currentUser?._id)
+        .sort((a, b) => a.start_time.localeCompare(b.start_time)),
     [slots, currentUser]
   );
 
-  const handleAdd = () => {
+  const handleAdd = async () => {
+    if (busy) return;
     setError(null);
-    const res = addAvailabilitySlot(startInput, endInput);
+    setBusy(true);
+    const res = await addAvailabilitySlot(startInput, endInput);
+    setBusy(false);
     if (!res.ok) {
       setError(res.error ?? 'Could not add slot.');
       return;
@@ -35,9 +62,9 @@ export const ScheduleScreen: React.FC = () => {
     setTimeout(() => setBanner(null), 3000);
   };
 
-  const handleDelete = (slotId: string) => {
+  const handleDelete = async (slotId: string) => {
     setError(null);
-    const res = deleteAvailabilitySlot(slotId);
+    const res = await deleteAvailabilitySlot(slotId);
     if (!res.ok) {
       setError(res.error ?? 'Could not delete slot.');
       return;
@@ -90,9 +117,9 @@ export const ScheduleScreen: React.FC = () => {
           value={endInput}
           onChangeText={setEndInput}
         />
-        {error && <Text style={styles.error}>{error}</Text>}
-        <Pressable style={styles.addBtn} onPress={handleAdd}>
-          <Text style={styles.addBtnText}>Add Time Slot</Text>
+        {(error || scheduleError) && <Text style={styles.error}>{error ?? scheduleError}</Text>}
+        <Pressable style={styles.addBtn} onPress={handleAdd} disabled={busy}>
+          <Text style={styles.addBtnText}>{busy ? 'Adding...' : 'Add Time Slot'}</Text>
         </Pressable>
       </View>
 
@@ -101,6 +128,7 @@ export const ScheduleScreen: React.FC = () => {
         keyExtractor={(item) => item._id}
         renderItem={renderSlot}
         contentContainerStyle={styles.list}
+        refreshControl={<RefreshControl refreshing={scheduleLoading} onRefresh={refreshSchedule} />}
         ListEmptyComponent={
           <Text style={styles.empty}>No availability slots defined yet.</Text>
         }
