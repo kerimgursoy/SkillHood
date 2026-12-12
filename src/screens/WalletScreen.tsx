@@ -13,7 +13,8 @@ import { useApp } from '../context/AppContext';
 import { calculateCreditValuation, getTierMultiplier } from '../engine/creditReputation';
 import { ValuationBreakdownCard } from '../components/ValuationBreakdownCard';
 import { SkillTier, Transaction } from '../types/models';
-import { colors, radius, spacing } from '../theme/theme';
+import { colors, radius, shadows, spacing } from '../theme/theme';
+import { formatDate } from '../utils/datetime';
 
 const DEMAND_PRESETS = [0.7, 1.0, 1.4, 2.0, 3.0]; // 3.0 -> tavan 2.5'e sıkıştırılır
 const TIERS: SkillTier[] = ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'];
@@ -100,7 +101,7 @@ export const WalletScreen: React.FC = () => {
         </View>
         <Text style={styles.txMeta}>
           @{getUsername(item.sender_id)} → @{getUsername(item.receiver_id)} •{' '}
-          {item.created_at.slice(0, 10)}
+          {formatDate(item.created_at)}
         </Text>
       </View>
     );
@@ -221,7 +222,13 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   errorBox: { backgroundColor: '#FEE2E2', borderRadius: radius.sm, padding: spacing.md, gap: 4 },
   errorText: { color: colors.danger, fontSize: 13, fontWeight: '600' },
-  content: { padding: spacing.md, gap: spacing.lg },
+  content: {
+    padding: spacing.md,
+    gap: spacing.lg,
+    maxWidth: 900,
+    width: '100%',
+    alignSelf: 'center',
+  },
   balanceGrid: { flexDirection: 'row', gap: spacing.sm },
   balanceCard: {
     flex: 1,
@@ -231,9 +238,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     gap: 4,
+    ...shadows.card,
   },
   balanceLabel: { fontSize: 12, color: colors.textMuted, fontWeight: '600' },
-  balanceValue: { fontSize: 20, fontWeight: '800', color: colors.primary },
+  balanceValue: { fontSize: 22, fontWeight: '800', color: colors.primary },
   escrowValue: { color: colors.warning },
   section: {
     backgroundColor: colors.surface,
@@ -242,6 +250,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     gap: 10,
+    ...shadows.card,
   },
   sectionTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
   hint: { fontSize: 12, color: colors.textMuted },
@@ -273,4 +282,4 @@ const styles = StyleSheet.create({
   creditOut: { color: colors.danger },
   txMeta: { fontSize: 11, color: colors.textMuted },
   empty: { color: colors.textMuted, fontSize: 13 },
-});
+});

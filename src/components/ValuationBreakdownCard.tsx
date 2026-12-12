@@ -43,7 +43,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     padding: spacing.md,
     borderWidth: 1,
-    borderColor: '#BFDBFE',
+    borderColor: colors.primaryBorder,
     gap: 6,
   },
   title: {
@@ -61,7 +61,7 @@ const styles = StyleSheet.create({
   value: { fontSize: 13, fontWeight: '600', color: colors.text },
   divider: {
     height: 1,
-    backgroundColor: '#BFDBFE',
+    backgroundColor: colors.primaryBorder,
     marginVertical: 4,
   },
   totalLabel: { fontSize: 14, fontWeight: '700', color: colors.text },

@@ -8,16 +8,36 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { slotDurationMinutes, useApp } from '../context/AppContext';
 import { calculateCreditValuation, getTierMultiplier } from '../engine/creditReputation';
-import { ExchangeType, SkillListing, SkillTier, ValuationBreakdown } from '../types/models';
-import { colors, radius, spacing } from '../theme/theme';
+import {
+  ExchangeType,
+  ProviderReviewsData,
+  SkillListing,
+  SkillTier,
+  ValuationBreakdown,
+} from '../types/models';
+import { colors, radius, shadows, spacing } from '../theme/theme';
+import { Avatar } from './Avatar';
+import { DateTimeField } from './DateTimeField';
 import { ValuationBreakdownCard } from './ValuationBreakdownCard';
+import { formatDate, formatRange } from '../utils/datetime';
 
 const newIdempotencyKey = () => `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
-/** Default service deadline: one week from today, as YYYY-MM-DD. */
-const defaultDeadline = () => new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+/** Default service deadline: one week from now, end of day local time so selecting "today" always stays valid. */
+const defaultDeadline = () => {
+  const d = new Date(Date.now() + 7 * 86400000);
+  d.setHours(23, 59, 59, 0);
+  return d;
+};
+
+const endOfDay = (d: Date) => {
+  const next = new Date(d);
+  next.setHours(23, 59, 59, 0);
+  return next;
+};
 
 interface DetailModalProps {
   listing: SkillListing | null;
@@ -39,6 +59,7 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
     bookLiveSession,
     createServiceRequest,
     fetchProviderSlots,
+    fetchProviderReviews,
     getPriceEstimate,
   } = useApp();
 
@@ -47,6 +68,10 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
   const [deadline, setDeadline] = useState(defaultDeadline);
   const [error, setError] = useState<string | null>(null);
   const [slotsLoading, setSlotsLoading] = useState(false);
+  const [reviewsData, setReviewsData] = useState<ProviderReviewsData | null>(null);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
+  const [reviewsError, setReviewsError] = useState<string | null>(null);
+  const [showAllReviews, setShowAllReviews] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [estimate, setEstimate] = useState<ValuationBreakdown | null>(null);
   // One key per time the modal opens: a double tap or retry re-sends the SAME key, so the
@@ -60,13 +85,31 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
     setEstimate(null);
     setDeadline(defaultDeadline());
     setIdempotencyKey(newIdempotencyKey());
-    if (listing && listing.exchange_type === 'LIVE' && listing.user_id !== currentUser?._id) {
+    setReviewsData(null);
+    setReviewsError(null);
+    setShowAllReviews(false);
+    if (!listing) return;
+
+    let cancelled = false;
+    setReviewsLoading(true);
+    fetchProviderReviews(listing.user_id).then((res) => {
+      if (cancelled) return;
+      setReviewsLoading(false);
+      if (res.ok) setReviewsData(res.data);
+      else setReviewsError(res.error);
+    });
+
+    if (listing.exchange_type === 'LIVE' && listing.user_id !== currentUser?._id) {
       setSlotsLoading(true);
       fetchProviderSlots(listing.user_id).then((res) => {
+        if (cancelled) return;
         setSlotsLoading(false);
         if (!res.ok) setError(res.error ?? 'Could not load time slots.');
       });
     }
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listing]);
 
@@ -111,7 +154,7 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
     const result =
       listing.exchange_type === 'LIVE'
         ? await bookLiveSession(listing._id, selectedSlotId, idempotencyKey)
-        : await createServiceRequest(listing._id, taskNotes, `${deadline.trim()}T18:00:00Z`, idempotencyKey);
+        : await createServiceRequest(listing._id, taskNotes, deadline.toISOString(), idempotencyKey);
     setSubmitting(false);
 
     if (!result.ok) {
@@ -130,15 +173,29 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
     <Modal visible={!!listing} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
+          <View style={styles.sheetHandleWrap}>
+            <View style={styles.sheetHandle} />
+            <Pressable style={styles.closeIconBtn} onPress={onClose} hitSlop={8}>
+              <Ionicons name="close" size={20} color={colors.textMuted} />
+            </Pressable>
+          </View>
           <ScrollView contentContainerStyle={styles.sheetContent}>
-            <Text style={styles.badge}>
-              {listing.exchange_type} • {category?.name} • {listing.tier_level}
-            </Text>
+            <View style={styles.detailTopRow}>
+              <Text style={styles.badge}>
+                {listing.exchange_type === 'LIVE' ? 'Live Session' : 'Service Task'} • {category?.name} • {listing.tier_level}
+              </Text>
+            </View>
             <Text style={styles.title}>{listing.title}</Text>
-            <Text style={styles.meta}>
-              Provider: @{provider?.username} • ★ {provider?.reputation_score.toFixed(1)} (
-              {provider?.reputation_factor}x)
-            </Text>
+            <View style={styles.providerRow}>
+              <Avatar uri={provider?.avatar_url} name={provider?.username} size={36} />
+              <View style={styles.providerInfo}>
+                <Text style={styles.providerName}>@{provider?.username ?? 'provider'}</Text>
+                <Text style={styles.meta}>
+                  ★ {provider?.reputation_score.toFixed(1) ?? '4.0'} ({provider?.reputation_factor ?? 1}x)
+                  {reviewsData ? ` • ${reviewsData.total_ratings} review${reviewsData.total_ratings === 1 ? '' : 's'}` : ''}
+                </Text>
+              </View>
+            </View>
             <Text style={styles.body}>{listing.description}</Text>
 
             <ValuationBreakdownCard
@@ -156,7 +213,7 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
                 ) : (
                   openSlots.map((slot) => {
                     const active = selectedSlotId === slot._id;
-                    const label = `${slot.start_time.slice(0, 10)}  ${slot.start_time.slice(11, 16)} - ${slot.end_time.slice(11, 16)} UTC`;
+                    const label = formatRange(slot.start_time, slot.end_time);
                     return (
                       <Pressable
                         key={slot._id}
@@ -181,14 +238,95 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
                   value={taskNotes}
                   onChangeText={setTaskNotes}
                 />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Target deadline (YYYY-MM-DD)"
+                <DateTimeField
+                  label="Target deadline"
+                  mode="date"
                   value={deadline}
-                  onChangeText={setDeadline}
+                  onChange={(d) => setDeadline(endOfDay(d))}
+                  minimumDate={new Date()}
                 />
               </View>
             )}
+
+            <View style={styles.section}>
+              <View style={styles.reviewsHeader}>
+                <Text style={styles.sectionTitle}>
+                  Provider Reviews{reviewsData ? ` (${reviewsData.total_ratings})` : ''}
+                </Text>
+                {reviewsData && reviewsData.total_ratings > 0 && (
+                  <Text style={styles.ratingPill}>★ {provider?.reputation_score.toFixed(1) ?? '4.0'}</Text>
+                )}
+              </View>
+
+              {reviewsLoading ? (
+                <Text style={styles.mutedText}>Loading reviews...</Text>
+              ) : reviewsError ? (
+                <Text style={styles.mutedText}>{reviewsError}</Text>
+              ) : !reviewsData || reviewsData.total_ratings === 0 ? (
+                <Text style={styles.mutedText}>No reviews yet for @{provider?.username ?? 'this provider'}.</Text>
+              ) : (
+                <>
+                  <View style={styles.distCard}>
+                    {([5, 4, 3, 2, 1] as const).map((star) => {
+                      const count = reviewsData.distribution[star] ?? 0;
+                      const pct = reviewsData.total_ratings
+                        ? Math.round((count / reviewsData.total_ratings) * 100)
+                        : 0;
+                      return (
+                        <View key={star} style={styles.distRow}>
+                          <Text style={styles.distLabel}>{star}★</Text>
+                          <View style={styles.distTrack}>
+                            <View style={[styles.distFill, { width: `${pct}%` }]} />
+                          </View>
+                          <Text style={styles.distCount}>{count}</Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+
+                  {(showAllReviews ? reviewsData.reviews : reviewsData.reviews.slice(0, 3)).map((rev) => (
+                    <View key={rev._id} style={styles.reviewCard}>
+                      <View style={styles.reviewTop}>
+                        <View style={styles.reviewAuthor}>
+                          <Avatar uri={rev.rater?.avatar_url} name={rev.rater?.username ?? 'peer'} size={24} />
+                          <Text style={styles.reviewUser}>@{rev.rater?.username ?? 'peer'}</Text>
+                          <Text style={styles.reviewType}>{rev.exchange_type}</Text>
+                        </View>
+                        <View style={styles.reviewScoreRow}>
+                          <Ionicons name="star" size={13} color={colors.warning} />
+                          <Text style={styles.reviewScore}>{rev.score}</Text>
+                        </View>
+                      </View>
+                      {rev.feedback ? (
+                        <Text style={styles.reviewFeedback}>{rev.feedback}</Text>
+                      ) : (
+                        <Text style={styles.reviewMuted}>No written comment.</Text>
+                      )}
+                      {rev.tags.length > 0 && (
+                        <View style={styles.tagRow}>
+                          {rev.tags.map((tag) => (
+                            <Text key={tag} style={styles.tagChip}>
+                              {tag}
+                            </Text>
+                          ))}
+                        </View>
+                      )}
+                      <Text style={styles.reviewDate}>{formatDate(rev.created_at)}</Text>
+                    </View>
+                  ))}
+
+                  {reviewsData.reviews.length > 3 && (
+                    <Pressable onPress={() => setShowAllReviews((v) => !v)} style={styles.moreBtn}>
+                      <Text style={styles.moreBtnText}>
+                        {showAllReviews
+                          ? 'Show fewer reviews'
+                          : `Show all ${reviewsData.reviews.length} reviews`}
+                      </Text>
+                    </Pressable>
+                  )}
+                </>
+              )}
+            </View>
 
             {error && <Text style={styles.error}>{error}</Text>}
 
@@ -281,6 +419,12 @@ export const CreateListingModal: React.FC<CreateModalProps> = ({
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
+          <View style={styles.sheetHandleWrap}>
+            <View style={styles.sheetHandle} />
+            <Pressable style={styles.closeIconBtn} onPress={onClose} hitSlop={8}>
+              <Ionicons name="close" size={20} color={colors.textMuted} />
+            </Pressable>
+          </View>
           <ScrollView contentContainerStyle={styles.sheetContent}>
             <Text style={styles.title}>Offer a New Skill</Text>
 
@@ -365,23 +509,124 @@ export const CreateListingModal: React.FC<CreateModalProps> = ({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    backgroundColor: 'rgba(17, 24, 39, 0.45)',
     justifyContent: 'flex-end',
   },
   sheet: {
     backgroundColor: colors.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    maxHeight: '88%',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '90%',
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
+    ...shadows.elevated,
   },
+  sheetHandleWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingTop: 10,
+    paddingBottom: 2,
+    position: 'relative',
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.border,
+  },
+  closeIconBtn: {
+    position: 'absolute',
+    right: 14,
+    top: 8,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.surfaceSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailTopRow: { flexDirection: 'row', alignItems: 'center' },
   sheetContent: {
-    padding: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    paddingTop: 6,
+    paddingBottom: spacing.lg,
     gap: spacing.md,
   },
   badge: { fontSize: 12, fontWeight: '700', color: colors.secondary },
   title: { fontSize: 20, fontWeight: '800', color: colors.text },
+  providerRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  providerInfo: { flex: 1, gap: 2 },
+  providerName: { fontSize: 14, fontWeight: '700', color: colors.text },
   meta: { fontSize: 13, color: colors.textMuted, fontWeight: '600' },
   body: { fontSize: 14, color: colors.text, lineHeight: 20 },
+  mutedText: { fontSize: 13, color: colors.textMuted },
+  reviewsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  ratingPill: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.warning,
+    backgroundColor: colors.warningSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+  },
+  distCard: {
+    backgroundColor: colors.background,
+    borderRadius: radius.sm,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: 4,
+  },
+  distRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  distLabel: { width: 24, fontSize: 11, fontWeight: '700', color: colors.textMuted },
+  distTrack: {
+    flex: 1,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.border,
+    overflow: 'hidden',
+  },
+  distFill: { height: '100%', backgroundColor: colors.warning, borderRadius: 3 },
+  distCount: { width: 20, textAlign: 'right', fontSize: 11, color: colors.textMuted },
+  reviewCard: {
+    backgroundColor: colors.background,
+    borderRadius: radius.sm,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: 5,
+  },
+  reviewTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  reviewAuthor: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 },
+  reviewUser: { fontSize: 13, fontWeight: '700', color: colors.text },
+  reviewType: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.textMuted,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radius.sm,
+  },
+  reviewScoreRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  reviewScore: { fontSize: 12, fontWeight: '800', color: colors.text },
+  reviewFeedback: { fontSize: 13, color: colors.text, lineHeight: 18 },
+  reviewMuted: { fontSize: 12, color: colors.textMuted, fontStyle: 'italic' },
+  tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  tagChip: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.primary,
+    backgroundColor: colors.primarySoft,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+  },
+  reviewDate: { fontSize: 11, color: colors.textMuted },
+  moreBtn: { alignSelf: 'flex-start', paddingVertical: 4 },
+  moreBtnText: { fontSize: 12, fontWeight: '700', color: colors.primary },
   section: { gap: spacing.sm },
   sectionTitle: { fontSize: 13, fontWeight: '700', color: colors.text },
   emptyText: { fontSize: 13, color: colors.warning },
@@ -436,4 +681,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   primaryBtnText: { color: '#FFFFFF', fontWeight: '700' },
-});
+});

@@ -4,7 +4,14 @@ import { ILiveSession, LiveSession, SkillListing } from '../models';
 import { CreditEngineService, runInTransaction } from '../services/CreditEngineService';
 import { NotificationService } from '../services/NotificationService';
 import { SchedulingService } from '../services/SchedulingService';
-import { BadRequestError, ConflictError, NotFoundError, UnauthorizedError } from '../utils/errors';
+import {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+} from '../utils/errors';
+import { MEETING_URL_HELP, normalizeMeetingUrl } from '../utils/meetingUrl';
 
 export class LiveExchangeController {
   static async bookSession(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -96,7 +103,7 @@ export class LiveExchangeController {
               is_confirmed_by_teacher: false,
               is_confirmed_by_learner: false,
               status: 'SCHEDULED',
-              meeting_url: `https://meet.skillhood.app/${sessionId.toString()}`,
+              meeting_url: '', // the teacher adds a real Google Meet / Zoom link later
             },
           ],
           { session: dbSession }
@@ -161,6 +168,46 @@ export class LiveExchangeController {
         { path: 'teacher_id', select: 'username avatar_url reputation_score' },
         { path: 'learner_id', select: 'username avatar_url reputation_score' },
       ]);
+      res.status(200).json({ live_session: liveSession });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** PUT /liveexchanges/:exchangeId/meeting-url -> the teacher sets (or replaces) the Meet/Zoom link. */
+  static async setMeetingUrl(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) throw new UnauthorizedError();
+
+      const liveSession = res.locals.exchange as ILiveSession;
+      if (liveSession.teacher_id.toString() !== userId) {
+        throw new ForbiddenError('Only the teacher can set the meeting link.');
+      }
+      if (liveSession.status !== 'SCHEDULED') {
+        throw new ConflictError(`Cannot change the link of a ${liveSession.status} session.`);
+      }
+
+      const cleaned = normalizeMeetingUrl((req.body as { meeting_url: string }).meeting_url);
+      if (!cleaned) throw new BadRequestError(MEETING_URL_HELP);
+
+      const hadLink = Boolean(liveSession.meeting_url);
+      if (cleaned !== liveSession.meeting_url) {
+        liveSession.meeting_url = cleaned;
+        await liveSession.save();
+
+        await NotificationService.notifyUser({
+          userId: liveSession.learner_id,
+          title: hadLink ? 'Meeting Link Updated' : 'Meeting Link Added',
+          message: hadLink
+            ? 'Your teacher changed the link for your live session. Open it from My Exchanges.'
+            : 'Your teacher added the meeting link. Open it from My Exchanges to join.',
+          type: 'LIVE_LINK_SET',
+          actionUrl: `/liveexchanges/${liveSession._id.toString()}`,
+          payload: { exchangeId: liveSession._id.toString() },
+        });
+      }
+
       res.status(200).json({ live_session: liveSession });
     } catch (err) {
       next(err);

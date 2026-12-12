@@ -11,8 +11,10 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import { useApp } from '../context/AppContext';
-import { colors, radius, spacing } from '../theme/theme';
+import { Avatar } from '../components/Avatar';
+import { colors, radius, shadows, spacing } from '../theme/theme';
 
 export const ProfileScreen: React.FC = () => {
   const {
@@ -20,6 +22,8 @@ export const ProfileScreen: React.FC = () => {
     listings,
     logout,
     updateProfile,
+    uploadAvatar,
+    removeAvatar,
     toggleListingActive,
     exportUserData,
     deleteAccount,
@@ -81,7 +85,51 @@ export const ProfileScreen: React.FC = () => {
   };
 
   const [saving, setSaving] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [exporting, setExporting] = useState(false);
+
+  const handlePickAvatar = async () => {
+    if (uploadingPhoto) return;
+    setError(null);
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      setError('Allow photo library access to upload a profile picture.');
+      return;
+    }
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.8,
+    });
+    if (picked.canceled || !picked.assets[0]) return;
+    const asset = picked.assets[0];
+    setUploadingPhoto(true);
+    const res = await uploadAvatar(
+      asset.uri,
+      asset.fileName ?? 'avatar.jpg',
+      asset.mimeType ?? 'image/jpeg'
+    );
+    setUploadingPhoto(false);
+    if (!res.ok) {
+      setError(res.error ?? 'Could not upload profile picture.');
+      return;
+    }
+    showToast('Profile picture updated.');
+  };
+
+  const handleRemoveAvatar = async () => {
+    if (uploadingPhoto) return;
+    setError(null);
+    setUploadingPhoto(true);
+    const res = await removeAvatar();
+    setUploadingPhoto(false);
+    if (!res.ok) {
+      setError(res.error ?? 'Could not remove profile picture.');
+      return;
+    }
+    showToast('Profile picture removed.');
+  };
 
   const handleSaveProfile = async () => {
     if (saving) return;
@@ -182,6 +230,22 @@ export const ProfileScreen: React.FC = () => {
 
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Account & Reputation</Text>
+        <View style={styles.avatarRow}>
+          <Avatar uri={currentUser?.avatar_url} name={currentUser?.username} size={64} />
+          <View style={styles.avatarActions}>
+            <Pressable style={styles.photoBtn} onPress={handlePickAvatar} disabled={uploadingPhoto}>
+              <Ionicons name="camera-outline" size={16} color={colors.primary} />
+              <Text style={styles.photoBtnText}>
+                {uploadingPhoto ? 'Uploading...' : currentUser?.avatar_url ? 'Change Photo' : 'Upload Photo'}
+              </Text>
+            </Pressable>
+            {currentUser?.avatar_url ? (
+              <Pressable onPress={handleRemoveAvatar} disabled={uploadingPhoto}>
+                <Text style={styles.removePhotoText}>Remove photo</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
         <Text style={styles.meta}>Email: {currentUser?.email}</Text>
         <Text style={styles.meta}>
           Reputation Score: ★ {(currentUser?.reputation_score ?? 4).toFixed(2)} • Factor:{' '}
@@ -289,17 +353,23 @@ export const ProfileScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.md, gap: spacing.lg },
+  content: {
+    padding: spacing.md,
+    gap: spacing.lg,
+    maxWidth: 900,
+    width: '100%',
+    alignSelf: 'center',
+  },
   banner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#DCFCE7',
+    backgroundColor: colors.successSoft,
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
     borderRadius: radius.sm,
   },
-  bannerText: { color: '#166534', fontSize: 13, fontWeight: '600', flex: 1 },
+  bannerText: { color: colors.success, fontSize: 13, fontWeight: '600', flex: 1 },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.md,
@@ -307,8 +377,23 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     gap: 10,
+    ...shadows.card,
   },
   cardTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
+  avatarRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 4 },
+  avatarActions: { gap: 6 },
+  photoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primarySoft,
+    alignSelf: 'flex-start',
+  },
+  photoBtnText: { fontSize: 13, fontWeight: '700', color: colors.primary },
+  removePhotoText: { fontSize: 12, fontWeight: '600', color: colors.textMuted },
   meta: { fontSize: 13, color: colors.textMuted },
   muted: { fontSize: 12, color: colors.textMuted },
   trackHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

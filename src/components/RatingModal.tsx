@@ -3,7 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-nativ
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { ExchangeType } from '../types/models';
-import { colors, radius, spacing } from '../theme/theme';
+import { colors, radius, shadows, spacing } from '../theme/theme';
 
 export interface RatingTarget {
   rateeId: string;
@@ -107,10 +107,14 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
   },
   card: {
+    width: '100%',
+    maxWidth: 420,
+    alignSelf: 'center',
     backgroundColor: colors.surface,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     padding: spacing.lg,
     gap: spacing.md,
+    ...shadows.elevated,
   },
   title: { fontSize: 19, fontWeight: '800', color: colors.text },
   subtitle: { fontSize: 13, color: colors.textMuted },

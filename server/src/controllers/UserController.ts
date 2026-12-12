@@ -304,4 +304,20 @@ export class UserController {
       next(err);
     }
   }
+
+  static async markAllNotificationsRead(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) throw new UnauthorizedError();
+
+      const result = await Notification.updateMany(
+        { user_id: userId, is_read: false },
+        { $set: { is_read: true } }
+      );
+
+      res.status(200).json({ updated: result.modifiedCount });
+    } catch (err) {
+      next(err);
+    }
+  }
 }

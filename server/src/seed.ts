@@ -169,7 +169,7 @@ export async function seedDatabase(): Promise<void> {
     is_confirmed_by_teacher: true,
     is_confirmed_by_learner: true,
     status: 'COMPLETED',
-    meeting_url: 'https://meet.skillhood.app/seed-1',
+    meeting_url: '',
   });
 
   await Transaction.create({

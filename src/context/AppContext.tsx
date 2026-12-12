@@ -13,9 +13,12 @@ import {
   calculateCreditValuation,
 } from '../engine/creditReputation';
 import {
+  AppNotification,
   AvailabilitySlot,
   ExchangeType,
   LiveSession,
+  ProviderReviewsData,
+  PublicReview,
   Rating,
   ServiceRequest,
   ServiceStatus,
@@ -26,6 +29,8 @@ import {
   User,
   ValuationBreakdown,
 } from '../types/models';
+import { MEETING_URL_HELP, normalizeMeetingUrl } from '../utils/meetingUrl';
+import { uriToBase64 } from '../utils/fileUpload';
 
 export interface ActionResult {
   ok: boolean;
@@ -169,7 +174,10 @@ export const slotDurationMinutes = (slot: AvailabilitySlot): number =>
     Math.max(15, Math.round((Date.parse(slot.end_time) - Date.parse(slot.start_time)) / 60000))
   );
 
-type ApiPerson = { _id: string; username?: string; reputation_score?: number } | string | null;
+type ApiPerson =
+  | { _id: string; username?: string; avatar_url?: string; reputation_score?: number }
+  | string
+  | null;
 
 interface ApiLiveSession {
   _id: string;
@@ -212,7 +220,8 @@ const mapApiLiveSession = (l: ApiLiveSession): LiveSession => ({
   is_confirmed_by_teacher: l.is_confirmed_by_teacher,
   is_confirmed_by_learner: l.is_confirmed_by_learner,
   status: l.status,
-  meeting_url: l.meeting_url ?? '',
+  // Old sessions got a made-up link that never worked; show a link only if it is a real Meet/Zoom one.
+  meeting_url: l.meeting_url ? (normalizeMeetingUrl(l.meeting_url) ?? '') : '',
   skill_title: skillTitle(l.skill_id),
 });
 
@@ -230,13 +239,20 @@ const mapApiServiceRequest = (r: ApiServiceRequest): ServiceRequest => ({
   skill_title: skillTitle(r.skill_id),
 });
 
-/** Collect usernames that arrive inside populated references. */
+/** Collect usernames and avatars that arrive inside populated references. */
 const collectPeople = (refs: ApiPerson[], into: Map<string, User>) => {
   for (const ref of refs) {
     if (ref && typeof ref === 'object' && ref.username) {
       into.set(
         String(ref._id),
-        mapApiUser({ _id: ref._id, username: ref.username, firebase_uid: '', email: '', reputation_score: ref.reputation_score })
+        mapApiUser({
+          _id: ref._id,
+          username: ref.username,
+          avatar_url: ref.avatar_url,
+          firebase_uid: '',
+          email: '',
+          reputation_score: ref.reputation_score,
+        })
       );
     }
   }
@@ -251,6 +267,28 @@ interface ApiGivenRating {
   feedback?: string;
   created_at: string;
 }
+
+interface ApiNotification {
+  _id: string;
+  title: string;
+  message: string;
+  type: string;
+  is_read: boolean;
+  action_url?: string;
+  created_at: string;
+}
+
+const mapApiNotification = (n: ApiNotification): AppNotification => ({
+  _id: String(n._id),
+  title: n.title,
+  message: n.message,
+  type: n.type,
+  is_read: n.is_read,
+  action_url: n.action_url ?? '',
+  created_at: new Date(n.created_at).toISOString(),
+});
+
+const NOTIFICATION_POLL_MS = 45_000;
 
 const WRONG_PASSWORD_CODES = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'];
 
@@ -305,6 +343,8 @@ interface AppContextValue {
   getPriceEstimate: (listingId: string, durationMinutes: number) => Promise<ValuationBreakdown | null>;
   confirmLiveSession: (sessionId: string) => Promise<ActionResult>;
   cancelLiveSession: (sessionId: string) => Promise<ActionResult>;
+  /** Teacher only: save the Google Meet / Zoom link both people will see on the session card */
+  setLiveMeetingUrl: (sessionId: string, url: string) => Promise<ActionResult>;
   exchangesLoading: boolean;
   exchangesError: string | null;
   /** Reload my live sessions + service requests (all statuses) from the backend */
@@ -322,6 +362,13 @@ interface AppContextValue {
     deliverableUrl?: string,
     deliverableNotes?: string
   ) => Promise<ActionResult>;
+  /** Provider only: upload a deliverable file (PDF, image, zip, doc, etc.) and attach it */
+  uploadDeliverableFile: (
+    requestId: string,
+    uri: string,
+    filename: string,
+    mimeType: string
+  ) => Promise<ActionResult>;
   /** Requester only: approve the work -> server pays the provider from escrow */
   signOffServiceRequest: (requestId: string) => Promise<ActionResult>;
   /** Requester withdraws / provider declines a request that is not accepted yet (refunds escrow) */
@@ -336,6 +383,9 @@ interface AppContextValue {
     score: number,
     feedback: string
   ) => Promise<ActionResult>;
+  fetchProviderReviews: (
+    userId: string
+  ) => Promise<{ ok: true; data: ProviderReviewsData } | { ok: false; error: string }>;
   /** Reload my own profile (e.g. reputation after someone rated me) */
   refreshMe: () => Promise<void>;
   addAvailabilitySlot: (startIso: string, endIso: string) => Promise<ActionResult>;
@@ -345,9 +395,19 @@ interface AppContextValue {
   /** Reload my own upcoming slots (booked + open) from the backend */
   refreshSchedule: () => Promise<void>;
   updateProfile: (username: string, bio: string) => Promise<ActionResult>;
+  uploadAvatar: (uri: string, filename: string, mimeType: string) => Promise<ActionResult>;
+  removeAvatar: () => Promise<ActionResult>;
   /** Full archive straight from the backend (GDPR Art. 20 / KVKK) */
   exportUserData: () => Promise<{ ok: true; data: unknown } | { ok: false; error: string }>;
   deleteAccount: () => Promise<ActionResult>;
+  /** Newest first (the server sends the latest 50) */
+  notifications: AppNotification[];
+  unreadCount: number;
+  notificationsLoading: boolean;
+  notificationsError: string | null;
+  refreshNotifications: () => Promise<void>;
+  markNotificationRead: (notificationId: string) => Promise<ActionResult>;
+  markAllNotificationsRead: () => Promise<ActionResult>;
 }
 
 
@@ -379,6 +439,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [ratings, setRatings] = useState<Rating[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationsError, setNotificationsError] = useState<string | null>(null);
+  const notificationsRequestSeq = useRef(0);
 
   const currentUser = users.find((u) => u._id === currentUserId) ?? null;
 
@@ -467,10 +531,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setListings([...merged.values()]);
       setListingValuations(valuations);
       setUsers((prev) => {
-        // Keep everything we already know (e.g. the signed-in user's email and wallet),
-        // only add providers we haven't seen yet.
+        const updated = prev.map((u) => {
+          const fresh = providers.get(u._id);
+          if (!fresh) return u;
+          return {
+            ...u,
+            username: fresh.username,
+            avatar_url: fresh.avatar_url,
+            reputation_score: fresh.reputation_score,
+            reputation_factor: fresh.reputation_factor,
+          };
+        });
         const known = new Set(prev.map((u) => u._id));
-        return [...prev, ...[...providers.values()].filter((p) => !known.has(p._id))];
+        return [...updated, ...[...providers.values()].filter((p) => !known.has(p._id))];
       });
     } catch (err) {
       if (seq === marketplaceRequestSeq.current) {
@@ -596,6 +669,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const refreshNotifications = async (): Promise<void> => {
+    if (!currentUserId) return;
+    const seq = ++notificationsRequestSeq.current;
+    setNotificationsLoading(true);
+    try {
+      const data = await apiRequest<{ notifications: ApiNotification[] }>('/users/notifications');
+      if (seq !== notificationsRequestSeq.current) return;
+      setNotifications(data.notifications.map(mapApiNotification));
+      setNotificationsError(null);
+    } catch (err) {
+      if (seq === notificationsRequestSeq.current) {
+        setNotificationsError(err instanceof Error ? err.message : 'Could not load notifications.');
+      }
+    } finally {
+      if (seq === notificationsRequestSeq.current) setNotificationsLoading(false);
+    }
+  };
+
   // Signed out (logout, account deletion, expired session): forget the previous user's data,
   // so the next person on this device never sees it, not even for a moment.
   useEffect(() => {
@@ -608,6 +699,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSlots([]);
     setTransactions([]);
     setRatings([]);
+    setNotifications([]);
+    notificationsRequestSeq.current++; // drop any reload still in flight for the previous user
+    setNotificationsError(null);
     setMarketplaceError(null);
     setWalletError(null);
     setScheduleError(null);
@@ -621,7 +715,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       refreshWallet();
       refreshSchedule();
       refreshExchanges();
+      refreshNotifications();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUserId]);
+
+  // The backend has no push channel to the app yet, so check for new notifications every
+  // 45 seconds while signed in. This keeps the bell badge fresh.
+  useEffect(() => {
+    if (!currentUserId) return;
+    const timer = setInterval(() => {
+      refreshNotifications();
+    }, NOTIFICATION_POLL_MS);
+    return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUserId]);
 
@@ -872,6 +978,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
+  const setLiveMeetingUrl = async (sessionId: string, url: string): Promise<ActionResult> => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    const cleaned = normalizeMeetingUrl(url);
+    if (!cleaned) return { ok: false, error: MEETING_URL_HELP };
+    try {
+      await apiRequest(`/liveexchanges/${sessionId}/meeting-url`, {
+        method: 'PUT',
+        body: { meeting_url: cleaned },
+      });
+    } catch (err) {
+      await refreshExchanges(); // e.g. 409: the session was cancelled meanwhile
+      return { ok: false, error: authErrorMessage(err) };
+    }
+    await refreshExchanges();
+    return { ok: true };
+  };
+
   const createServiceRequest = async (
     listingId: string,
     description: string,
@@ -886,7 +1009,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (text.length < 10) return { ok: false, error: 'Describe your task in at least 10 characters.' };
     if (text.length > 2000) return { ok: false, error: 'Task description can be at most 2000 characters.' };
     const deadlineMs = Date.parse(deadlineIso);
-    if (Number.isNaN(deadlineMs)) return { ok: false, error: 'Enter the deadline as YYYY-MM-DD.' };
+    if (Number.isNaN(deadlineMs)) return { ok: false, error: 'Pick a valid deadline date.' };
     if (deadlineMs <= Date.now()) return { ok: false, error: 'The deadline must be in the future.' };
 
     try {
@@ -940,6 +1063,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       await apiRequest(`/serviceexchanges/${requestId}/status`, { method: 'PUT', body });
+    } catch (err) {
+      await refreshExchanges();
+      return { ok: false, error: authErrorMessage(err) };
+    }
+    await refreshExchanges();
+    return { ok: true };
+  };
+
+  const uploadDeliverableFile = async (
+    requestId: string,
+    uri: string,
+    filename: string,
+    mimeType: string
+  ): Promise<ActionResult> => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    try {
+      const { base64, size } = await uriToBase64(uri);
+      if (size > 8 * 1024 * 1024) {
+        return { ok: false, error: 'Deliverable file must be 8 MB or smaller.' };
+      }
+      await apiRequest(`/uploads/deliverable/${requestId}`, {
+        method: 'POST',
+        body: {
+          filename: filename || 'deliverable',
+          mime_type: mimeType || 'application/octet-stream',
+          data_base64: base64,
+        },
+      });
     } catch (err) {
       await refreshExchanges();
       return { ok: false, error: authErrorMessage(err) };
@@ -1021,6 +1172,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
+  const fetchProviderReviews = async (
+    userId: string
+  ): Promise<{ ok: true; data: ProviderReviewsData } | { ok: false; error: string }> => {
+    try {
+      const data = await apiRequest<{
+        total_ratings: number;
+        distribution: Record<1 | 2 | 3 | 4 | 5, number>;
+        reviews: Array<{
+          _id: string;
+          score: number;
+          tags?: string[];
+          feedback?: string;
+          exchange_type: ExchangeType;
+          created_at: string;
+          rater?: { _id: string; username?: string; avatar_url?: string } | null;
+        }>;
+      }>(`/ratings/user/${userId}`, { withAuth: false });
+
+      const reviews: PublicReview[] = (data.reviews ?? []).map((r) => ({
+        _id: String(r._id),
+        score: r.score,
+        tags: r.tags ?? [],
+        feedback: r.feedback ?? '',
+        exchange_type: r.exchange_type,
+        created_at: new Date(r.created_at).toISOString(),
+        rater: r.rater && r.rater.username
+          ? {
+              _id: String(r.rater._id),
+              username: r.rater.username,
+              avatar_url: r.rater.avatar_url || undefined,
+            }
+          : null,
+      }));
+
+      return {
+        ok: true,
+        data: {
+          total_ratings: data.total_ratings ?? reviews.length,
+          distribution: data.distribution ?? { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+          reviews,
+        },
+      };
+    } catch (err) {
+      return { ok: false, error: authErrorMessage(err) };
+    }
+  };
+
   const refreshMe = async (): Promise<void> => {
     if (!currentUserId) return;
     try {
@@ -1039,7 +1237,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Quick checks for instant feedback; the server repeats all of them (including overlap,
     // which only the server can check reliably because it sees every saved slot).
     if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
-      return { ok: false, error: 'Use valid ISO dates (e.g. 2026-12-15T16:00:00Z).' };
+      return { ok: false, error: 'Pick a valid start and end time.' };
     }
     if (endMs <= startMs) return { ok: false, error: 'End time must be later than start time.' };
     if (startMs <= Date.now()) return { ok: false, error: 'The slot must start in the future.' };
@@ -1082,6 +1280,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
+  const markNotificationRead = async (notificationId: string): Promise<ActionResult> => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    // Update the screen first so the tap feels instant; undo only this item if the server says no.
+    setNotifications((prev) => prev.map((n) => (n._id === notificationId ? { ...n, is_read: true } : n)));
+    try {
+      await apiRequest(`/users/notifications/${notificationId}/read`, { method: 'PUT', body: {} });
+    } catch (err) {
+      setNotifications((prev) => prev.map((n) => (n._id === notificationId ? { ...n, is_read: false } : n)));
+      return { ok: false, error: authErrorMessage(err) };
+    }
+    return { ok: true };
+  };
+
+  const markAllNotificationsRead = async (): Promise<ActionResult> => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    const markedIds = new Set(notifications.filter((n) => !n.is_read).map((n) => n._id));
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    try {
+      await apiRequest('/users/notifications/read-all', { method: 'PUT', body: {} });
+    } catch (err) {
+      setNotifications((prev) => prev.map((n) => (markedIds.has(n._id) ? { ...n, is_read: false } : n)));
+      return { ok: false, error: authErrorMessage(err) };
+    }
+    return { ok: true };
+  };
+
   const updateProfile = async (username: string, bio: string): Promise<ActionResult> => {
     if (!currentUser) return { ok: false, error: 'You must be signed in.' };
     const cleanName = username.trim();
@@ -1103,6 +1327,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (err instanceof ApiError && err.status === 409) {
         return { ok: false, error: 'That username is already taken.' };
       }
+      return { ok: false, error: authErrorMessage(err) };
+    }
+  };
+
+  const uploadAvatar = async (
+    uri: string,
+    filename: string,
+    mimeType: string
+  ): Promise<ActionResult> => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    try {
+      const { base64, size } = await uriToBase64(uri);
+      if (size > 3 * 1024 * 1024) {
+        return { ok: false, error: 'Profile picture must be 3 MB or smaller.' };
+      }
+      const data = await apiRequest<{ user: ApiUser }>('/uploads/avatar', {
+        method: 'POST',
+        body: {
+          filename: filename || 'avatar.jpg',
+          mime_type: mimeType || 'image/jpeg',
+          data_base64: base64,
+        },
+      });
+      const fresh = mapApiUser(data.user);
+      setUsers((prev) => prev.map((u) => (u._id === fresh._id ? { ...u, ...fresh } : u)));
+      refreshMarketplace();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: authErrorMessage(err) };
+    }
+  };
+
+  const removeAvatar = async (): Promise<ActionResult> => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    try {
+      const data = await apiRequest<{ user: ApiUser }>('/users/me', {
+        method: 'PUT',
+        body: { avatar_url: '' },
+      });
+      const fresh = mapApiUser(data.user);
+      setUsers((prev) => prev.map((u) => (u._id === fresh._id ? { ...u, ...fresh } : u)));
+      refreshMarketplace();
+      return { ok: true };
+    } catch (err) {
       return { ok: false, error: authErrorMessage(err) };
     }
   };
@@ -1174,18 +1442,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         getPriceEstimate,
         confirmLiveSession,
         cancelLiveSession,
+        setLiveMeetingUrl,
         createServiceRequest,
         updateServiceStatus,
+        uploadDeliverableFile,
         signOffServiceRequest,
         raiseServiceDispute,
         withdrawServiceRequest,
         submitRating,
+        fetchProviderReviews,
         refreshMe,
         addAvailabilitySlot,
         deleteAvailabilitySlot,
         updateProfile,
+        uploadAvatar,
+        removeAvatar,
         exportUserData,
         deleteAccount,
+        notifications,
+        unreadCount: notifications.filter((n) => !n.is_read).length,
+        notificationsLoading,
+        notificationsError,
+        refreshNotifications,
+        markNotificationRead,
+        markAllNotificationsRead,
       }}
     >
       {children}
@@ -1197,4 +1477,4 @@ export function useApp(): AppContextValue {
   const ctx = useContext(AppContext);
   if (!ctx) throw new Error('useApp must be used inside AppProvider');
   return ctx;
-}
+}

@@ -114,3 +114,32 @@ export interface Rating {
   feedback: string;
   created_at: string;
 }
+
+export interface PublicReview {
+  _id: string;
+  score: number;
+  tags: string[];
+  feedback: string;
+  exchange_type: ExchangeType;
+  created_at: string;
+  rater: { _id: string; username: string; avatar_url?: string } | null;
+}
+
+export interface ProviderReviewsData {
+  total_ratings: number;
+  distribution: Record<1 | 2 | 3 | 4 | 5, number>;
+  reviews: PublicReview[];
+}
+
+/** In-app notification stored by the backend (new booking, task delivered, payment released...). */
+export interface AppNotification {
+  _id: string;
+  title: string;
+  message: string;
+  type: string;
+  is_read: boolean;
+  /** Where the notification points, e.g. "/liveexchanges/<id>" or "/serviceexchanges/<id>" */
+  action_url: string;
+  created_at: string;
+}
+

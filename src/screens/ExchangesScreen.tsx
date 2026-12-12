@@ -1,5 +1,5 @@
-import React, { useCallback, useState } from 'react';
-import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ParamListBase, RouteProp, useFocusEffect, useRoute } from '@react-navigation/native';
 import {
   Linking,
   Pressable,
@@ -11,10 +11,14 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
 import { useApp } from '../context/AppContext';
 import { RatingModal, RatingTarget } from '../components/RatingModal';
 import { LiveSession, ServiceRequest, ServiceStatus } from '../types/models';
-import { colors, radius, spacing } from '../theme/theme';
+import { colors, radius, shadows, spacing } from '../theme/theme';
+import { formatDate, formatDateTimeWithZone } from '../utils/datetime';
+import { friendlyDeliverableLabel, isUploadedDeliverableUrl } from '../utils/fileUpload';
+import { MEETING_URL_HELP, meetingProviderName } from '../utils/meetingUrl';
 
 type TabMode = 'LIVE' | 'SERVICE';
 
@@ -28,7 +32,9 @@ export const ExchangesScreen: React.FC = () => {
     ratings,
     confirmLiveSession,
     cancelLiveSession,
+    setLiveMeetingUrl,
     updateServiceStatus,
+    uploadDeliverableFile,
     signOffServiceRequest,
     raiseServiceDispute,
     withdrawServiceRequest,
@@ -60,6 +66,14 @@ export const ExchangesScreen: React.FC = () => {
   };
 
   const [tab, setTab] = useState<TabMode>('LIVE');
+  // A notification can open this screen on a specific tab (Live or Service).
+  const route = useRoute<RouteProp<ParamListBase, 'Exchanges'>>();
+  useEffect(() => {
+    const wanted = (route.params as { tab?: TabMode } | undefined)?.tab;
+    if (wanted === 'LIVE' || wanted === 'SERVICE') setTab(wanted);
+  }, [route.params]);
+  const [linkEditId, setLinkEditId] = useState<string | null>(null);
+  const [linkInput, setLinkInput] = useState('');
   const [deliverableUrl, setDeliverableUrl] = useState('');
   const [deliverableNotes, setDeliverableNotes] = useState('');
   const [activeEditId, setActiveEditId] = useState<string | null>(null);
@@ -104,8 +118,88 @@ export const ExchangesScreen: React.FC = () => {
           Teacher: @{getUserName(item.teacher_id)} • Learner: @{getUserName(item.learner_id)}
         </Text>
         <Text style={styles.meta}>
-          {item.scheduled_start.slice(0, 16).replace('T', ' ')} UTC • {item.duration_minutes} min
+          {formatDateTimeWithZone(item.scheduled_start)} • {item.duration_minutes} min
         </Text>
+
+        {item.status === 'SCHEDULED' && (
+          <View style={styles.meetingBox}>
+            {item.meeting_url ? (
+              <>
+                <View style={styles.meetingHeader}>
+                  <Ionicons name="videocam-outline" size={18} color={colors.secondary} />
+                  <Text style={styles.meetingTitle}>{meetingProviderName(item.meeting_url)}</Text>
+                </View>
+                <Pressable style={styles.joinBtn} onPress={() => openLink(item.meeting_url)}>
+                  <Ionicons name="videocam" size={16} color="#FFFFFF" />
+                  <Text style={styles.joinBtnText}>Join Meeting</Text>
+                </Pressable>
+                <Text style={styles.meetingUrl} numberOfLines={1}>
+                  {item.meeting_url}
+                </Text>
+              </>
+            ) : (
+              <View style={styles.meetingHeader}>
+                <Ionicons name="videocam-off-outline" size={18} color={colors.textMuted} />
+                <Text style={styles.meta}>
+                  {isTeacher
+                    ? 'Add a Google Meet or Zoom link so your learner can join.'
+                    : `Waiting for @${getUserName(item.teacher_id)} to add the meeting link.`}
+                </Text>
+              </View>
+            )}
+
+            {isTeacher &&
+              (linkEditId === item._id ? (
+                <View style={styles.editBox}>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="https://meet.google.com/abc-defg-hij"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="url"
+                    value={linkInput}
+                    onChangeText={setLinkInput}
+                  />
+                  <Text style={styles.meta}>{MEETING_URL_HELP}</Text>
+                  <View style={styles.actions}>
+                    <Pressable style={styles.secondaryBtn} onPress={() => setLinkEditId(null)}>
+                      <Text style={styles.secondaryBtnText}>Cancel</Text>
+                    </Pressable>
+                    <Pressable
+                      style={styles.primaryBtn}
+                      disabled={busy}
+                      onPress={() =>
+                        runAction(
+                          item._id,
+                          async () => {
+                            const res = await setLiveMeetingUrl(item._id, linkInput);
+                            if (res.ok) {
+                              setLinkEditId(null);
+                              setLinkInput('');
+                            }
+                            return res;
+                          },
+                          'Meeting link saved. Your learner has been notified.'
+                        )
+                      }
+                    >
+                      <Text style={styles.primaryBtnText}>{busy ? 'Saving...' : 'Save Link'}</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : (
+                <Pressable
+                  style={styles.linkBtn}
+                  onPress={() => {
+                    setLinkInput(item.meeting_url);
+                    setLinkEditId(item._id);
+                  }}
+                >
+                  <Text style={styles.linkBtnText}>{item.meeting_url ? 'Change link' : 'Add meeting link'}</Text>
+                </Pressable>
+              ))}
+          </View>
+        )}
 
         <View style={styles.confirmRow}>
           <Text style={[styles.chip, item.is_confirmed_by_teacher && styles.chipDone]}>
@@ -239,6 +333,24 @@ export const ExchangesScreen: React.FC = () => {
         status ? `Task moved to ${status}.` : 'Deliverable saved.'
       );
 
+    const pickAndUploadFile = async () => {
+      if (busyId) return;
+      const picked = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+      if (picked.canceled || !picked.assets[0]) return;
+      const asset = picked.assets[0];
+      await runAction(
+        item._id,
+        () =>
+          uploadDeliverableFile(
+            item._id,
+            asset.uri,
+            asset.name,
+            asset.mimeType ?? 'application/octet-stream'
+          ),
+        `Uploaded "${asset.name}".`
+      );
+    };
+
     // Plain-language status for each side
     const statusHint = cancelled
       ? 'Cancelled before it was accepted. Escrowed credits were refunded to the requester.'
@@ -274,18 +386,28 @@ export const ExchangesScreen: React.FC = () => {
         <Text style={styles.title}>{getListingTitle(item.skill_id, item.skill_title)}</Text>
         <Text style={styles.meta}>
           Requester: @{getUserName(item.requester_id)} • Provider: @{getUserName(item.provider_id)}
-          {item.deadline ? ` • Due ${item.deadline.slice(0, 10)}` : ''}
+          {item.deadline ? ` • Due ${formatDate(item.deadline)}` : ''}
         </Text>
         <Text style={styles.body}>{item.description}</Text>
         <Text style={styles.meta}>{statusHint}</Text>
 
         {item.deliverable_notes && <Text style={styles.note}>Notes: {item.deliverable_notes}</Text>}
-        {item.deliverable_urls.map((url) => (
-          // Pressable + Linking: plain <Text> only displays the address, it can't be opened.
-          <Pressable key={url} onPress={() => openLink(url)}>
-            <Text style={styles.url}>Deliverable: {url}</Text>
-          </Pressable>
-        ))}
+        {item.deliverable_urls.map((url) => {
+          const isFile = isUploadedDeliverableUrl(url);
+          return (
+            <Pressable key={url} style={styles.deliverableChip} onPress={() => openLink(url)}>
+              <Ionicons
+                name={isFile ? 'document-attach-outline' : 'link-outline'}
+                size={15}
+                color={colors.primary}
+              />
+              <Text style={styles.url} numberOfLines={1}>
+                {friendlyDeliverableLabel(url)}
+              </Text>
+              <Ionicons name="open-outline" size={14} color={colors.textMuted} />
+            </Pressable>
+          );
+        })}
 
         {/* ---- Provider controls ---- */}
         {isProvider && !disputed && !settled && (
@@ -304,9 +426,15 @@ export const ExchangesScreen: React.FC = () => {
         )}
         {isProvider && isEditing && !disputed && !settled && (
           <View style={styles.editBox}>
+            <Pressable style={styles.uploadFileBtn} disabled={busy} onPress={pickAndUploadFile}>
+              <Ionicons name="cloud-upload-outline" size={17} color={colors.secondary} />
+              <Text style={styles.uploadFileText}>
+                {busy ? 'Uploading...' : 'Upload Deliverable File (PDF, image, doc, zip)'}
+              </Text>
+            </Pressable>
             <TextInput
               style={styles.input}
-              placeholder="Deliverable link (https://...)"
+              placeholder="Or paste deliverable link (https://...)"
               autoCapitalize="none"
               value={deliverableUrl}
               onChangeText={setDeliverableUrl}
@@ -318,7 +446,7 @@ export const ExchangesScreen: React.FC = () => {
               onChangeText={setDeliverableNotes}
             />
             <Pressable style={styles.secondaryBtn} disabled={busy} onPress={() => saveDeliverable()}>
-              <Text style={styles.secondaryBtnText}>Save Deliverable</Text>
+              <Text style={styles.secondaryBtnText}>Save Link / Note</Text>
             </Pressable>
           </View>
         )}
@@ -443,23 +571,25 @@ export const ExchangesScreen: React.FC = () => {
         </Pressable>
       )}
 
-      <View style={styles.segmentRow}>
-        <Pressable
-          style={[styles.segment, tab === 'LIVE' && styles.segmentActive]}
-          onPress={() => setTab('LIVE')}
-        >
-          <Text style={[styles.segmentText, tab === 'LIVE' && styles.segmentTextActive]}>
-            Live Sessions ({liveSessions.length})
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.segment, tab === 'SERVICE' && styles.segmentActive]}
-          onPress={() => setTab('SERVICE')}
-        >
-          <Text style={[styles.segmentText, tab === 'SERVICE' && styles.segmentTextActive]}>
-            Service Tasks ({serviceRequests.length})
-          </Text>
-        </Pressable>
+      <View style={styles.segmentWrap}>
+        <View style={styles.segmentRow}>
+          <Pressable
+            style={[styles.segment, tab === 'LIVE' && styles.segmentActive]}
+            onPress={() => setTab('LIVE')}
+          >
+            <Text style={[styles.segmentText, tab === 'LIVE' && styles.segmentTextActive]}>
+              Live Sessions ({liveSessions.length})
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.segment, tab === 'SERVICE' && styles.segmentActive]}
+            onPress={() => setTab('SERVICE')}
+          >
+            <Text style={[styles.segmentText, tab === 'SERVICE' && styles.segmentTextActive]}>
+              Service Tasks ({serviceRequests.length})
+            </Text>
+          </Pressable>
+        </View>
       </View>
 
       {tab === 'LIVE' ? (
@@ -518,25 +648,35 @@ const styles = StyleSheet.create({
   bannerText: { color: '#166534', fontSize: 13, fontWeight: '600', flex: 1 },
   errorBanner: { backgroundColor: '#FEE2E2', paddingHorizontal: spacing.md, paddingVertical: 10 },
   errorBannerText: { color: colors.danger, fontSize: 13, fontWeight: '600' },
-  segmentRow: {
-    flexDirection: 'row',
-    padding: spacing.md,
-    gap: spacing.sm,
+  segmentWrap: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
-  segment: {
-    flex: 1,
-    paddingVertical: 10,
+  segmentRow: {
+    flexDirection: 'row',
+    padding: 4,
+    gap: 4,
     borderRadius: radius.sm,
     backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    maxWidth: 900,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  segment: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: radius.sm - 2,
     alignItems: 'center',
   },
   segmentActive: { backgroundColor: colors.primary },
   segmentText: { fontSize: 13, fontWeight: '700', color: colors.textMuted },
   segmentTextActive: { color: '#FFFFFF' },
-  list: { padding: spacing.md, gap: 12 },
+  list: { padding: spacing.md, gap: 12, maxWidth: 900, width: '100%', alignSelf: 'center' },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.md,
@@ -544,6 +684,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     gap: 8,
+    ...shadows.card,
   },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   statusTag: { fontSize: 12, fontWeight: '800', color: colors.primary },
@@ -552,7 +693,32 @@ const styles = StyleSheet.create({
   meta: { fontSize: 12, color: colors.textMuted },
   body: { fontSize: 13, color: colors.text, lineHeight: 19 },
   note: { fontSize: 12, color: colors.secondary, fontWeight: '600' },
-  url: { fontSize: 12, color: colors.primary, textDecorationLine: 'underline' },
+  deliverableChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+  },
+  url: { flex: 1, fontSize: 12, color: colors.primary, fontWeight: '600' },
+  uploadFileBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  uploadFileText: { fontSize: 12, fontWeight: '700', color: colors.primary },
   sectionHeader: {
     fontSize: 13,
     fontWeight: '800',
@@ -560,6 +726,27 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     marginTop: spacing.sm,
   },
+  meetingBox: {
+    gap: 8,
+    padding: 10,
+    borderRadius: radius.sm,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  meetingHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
+  meetingTitle: { fontSize: 13, fontWeight: '700', color: colors.text },
+  meetingUrl: { fontSize: 11, color: colors.textMuted },
+  joinBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: colors.primary,
+    paddingVertical: 10,
+    borderRadius: radius.sm,
+  },
+  joinBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
   confirmRow: { flexDirection: 'row', gap: 8, marginTop: 2 },
   chip: {
     fontSize: 11,
@@ -570,7 +757,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
     color: colors.textMuted,
   },
-  chipDone: { backgroundColor: '#DCFCE7', color: '#166534' },
+  chipDone: { backgroundColor: colors.successSoft, color: colors.success },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   primaryBtn: {
     backgroundColor: colors.primary,
@@ -622,4 +809,4 @@ const styles = StyleSheet.create({
   },
   rateBtnText: { fontSize: 13, fontWeight: '700', color: colors.warning },
   empty: { textAlign: 'center', color: colors.textMuted, marginTop: 40 },
-});
+});

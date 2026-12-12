@@ -32,6 +32,7 @@ router.get('/me/export', verifyToken, UserController.exportUserData);
 router.delete('/me', verifyToken, UserController.deleteAccount);
 router.get('/dashboard', verifyToken, UserController.getDashboard);
 router.get('/notifications', verifyToken, UserController.getNotifications);
+router.put('/notifications/read-all', verifyToken, UserController.markAllNotificationsRead);
 router.put(
   '/notifications/:notificationId/read',
   verifyToken,

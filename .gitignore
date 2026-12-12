@@ -42,6 +42,7 @@ yarn-error.*
 
 .env
 coverage/
+server/uploads/
 google-services.json
 GoogleService-Info.plist
 

@@ -42,7 +42,8 @@ const liveSessionSchema = new Schema<ILiveSession>(
     is_confirmed_by_teacher: { type: Boolean, default: false },
     is_confirmed_by_learner: { type: Boolean, default: false },
     status: { type: String, enum: ['SCHEDULED', 'COMPLETED', 'CANCELLED'], default: 'SCHEDULED', index: true },
-    meeting_url: { type: String, required: true },
+    // Empty until the teacher pastes a Google Meet / Zoom link.
+    meeting_url: { type: String, default: '' },
   },
   { timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' } }
 );

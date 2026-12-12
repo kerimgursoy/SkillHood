@@ -4,6 +4,7 @@ import { LiveExchangeController } from '../controllers/LiveExchangeController';
 import { checkParticipation } from '../middleware/checkParticipation';
 import { objectIdSchema, validateRequest } from '../middleware/validateRequest';
 import { verifyToken } from '../middleware/verifyToken';
+import { MEETING_URL_HELP, normalizeMeetingUrl } from '../utils/meetingUrl';
 
 const router = Router();
 
@@ -16,6 +17,14 @@ const bookSessionSchema = z.object({
   idempotency_key: z.string().min(4).max(128).optional(),
 });
 
+const meetingUrlSchema = z.object({
+  meeting_url: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((v) => normalizeMeetingUrl(v) !== null, { message: MEETING_URL_HELP }),
+});
+
 const exchangeIdParams = z.object({ exchangeId: objectIdSchema });
 
 router.post('/', verifyToken, validateRequest({ body: bookSessionSchema }), LiveExchangeController.bookSession);
@@ -26,6 +35,13 @@ router.get(
   validateRequest({ params: exchangeIdParams }),
   checkParticipation('LIVE', 'exchangeId'),
   LiveExchangeController.getSession
+);
+router.put(
+  '/:exchangeId/meeting-url',
+  verifyToken,
+  validateRequest({ params: exchangeIdParams, body: meetingUrlSchema }),
+  checkParticipation('LIVE', 'exchangeId'),
+  LiveExchangeController.setMeetingUrl
 );
 router.post(
   '/:exchangeId/confirm',

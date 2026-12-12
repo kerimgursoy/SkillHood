@@ -153,7 +153,8 @@ describe('Integration: Live Exchange, Escrow & Credit Integrity (LIVE-001..003, 
       .get(`/api/liveexchanges/${exchangeId}`)
       .set('Authorization', 'Bearer token-bob');
     expect(getLiveRes.status).toBe(200);
-    expect(getLiveRes.body.live_session.meeting_url).toContain('meet.skillhood.app');
+    // No invented link: the teacher adds a real Meet/Zoom link after booking.
+    expect(getLiveRes.body.live_session.meeting_url).toBe('');
 
     // Confirming before the session has started -> 409
     const tooEarly = await request(app)
@@ -225,6 +226,76 @@ describe('Integration: Live Exchange, Escrow & Credit Integrity (LIVE-001..003, 
       .set('Authorization', 'Bearer token-bob')
       .send({ exchange_id: exchangeId, exchange_type: 'LIVE', rating: 5, feedback: 'Great session!' });
     expect(liveRateRes.status).toBe(201);
+  });
+
+  test('LIVE-004: only the teacher can set a Google Meet / Zoom link; learner is notified', async () => {
+    const { listing, slot } = await setupExchangeActors();
+    const bookRes = await request(app)
+      .post('/api/liveexchanges')
+      .set('Authorization', 'Bearer token-bob')
+      .send({
+        skill_id: listing._id.toString(),
+        slot_id: slot._id.toString(),
+        scheduled_start: futureIso(31, '14:00'),
+        duration_minutes: 60,
+      });
+    expect(bookRes.status).toBe(201);
+    const exchangeId = bookRes.body.live_session._id;
+    const url = `/api/liveexchanges/${exchangeId}/meeting-url`;
+    const meet = 'https://meet.google.com/abc-defg-hij';
+
+    // Learner cannot set it, outsider cannot touch it
+    const asLearner = await request(app).put(url).set('Authorization', 'Bearer token-bob').send({ meeting_url: meet });
+    expect(asLearner.status).toBe(403);
+    const asOutsider = await request(app).put(url).set('Authorization', 'Bearer token-charlie').send({ meeting_url: meet });
+    expect(asOutsider.status).toBe(403);
+
+    // Unsupported / unsafe links are rejected
+    for (const bad of [
+      'https://meet.skillhood.app/whatever',
+      'http://meet.google.com/abc-defg-hij',
+      'https://meet.google.com.evil.com/abc',
+      'https://zoom.us',
+      'not a url',
+    ]) {
+      const res = await request(app).put(url).set('Authorization', 'Bearer token-alice').send({ meeting_url: bad });
+      expect(res.status).toBe(400);
+    }
+
+    // Teacher sets a Meet link -> both participants see it, learner gets a notification
+    const ok = await request(app).put(url).set('Authorization', 'Bearer token-alice').send({ meeting_url: `  ${meet}  ` });
+    expect(ok.status).toBe(200);
+    expect(ok.body.live_session.meeting_url).toBe(meet);
+    const learnerView = await request(app).get(`/api/liveexchanges/${exchangeId}`).set('Authorization', 'Bearer token-bob');
+    expect(learnerView.body.live_session.meeting_url).toBe(meet);
+    expect(await Notification.countDocuments({ type: 'LIVE_LINK_SET' })).toBe(1);
+
+    // Replacing it with a Zoom link works; resending the same link does not re-notify
+    const zoom = 'https://us02web.zoom.us/j/123456789?pwd=abc';
+    const replaced = await request(app).put(url).set('Authorization', 'Bearer token-alice').send({ meeting_url: zoom });
+    expect(replaced.status).toBe(200);
+    expect(replaced.body.live_session.meeting_url).toBe(zoom);
+    await request(app).put(url).set('Authorization', 'Bearer token-alice').send({ meeting_url: zoom });
+    expect(await Notification.countDocuments({ type: 'LIVE_LINK_SET' })).toBe(2);
+
+    // A cancelled session's link can no longer change
+    await request(app).post(`/api/liveexchanges/${exchangeId}/cancel`).set('Authorization', 'Bearer token-bob');
+    const afterCancel = await request(app).put(url).set('Authorization', 'Bearer token-alice').send({ meeting_url: meet });
+    expect(afterCancel.status).toBe(409);
+  });
+
+  test('NOTI-004: mark-all-read only touches my own notifications', async () => {
+    const { alice, bob } = await setupExchangeActors();
+    await Notification.create([
+      { user_id: alice._id, title: 'a1', message: 'm', type: 'T' },
+      { user_id: alice._id, title: 'a2', message: 'm', type: 'T' },
+      { user_id: bob._id, title: 'b1', message: 'm', type: 'T' },
+    ]);
+    const res = await request(app).put('/api/users/notifications/read-all').set('Authorization', 'Bearer token-alice');
+    expect(res.status).toBe(200);
+    expect(res.body.updated).toBe(2);
+    expect(await Notification.countDocuments({ user_id: alice._id, is_read: false })).toBe(0);
+    expect(await Notification.countDocuments({ user_id: bob._id, is_read: false })).toBe(1);
   });
 
   test('LIVE-003: cancellation refunds escrow and frees slot; cancelling completed session fails', async () => {

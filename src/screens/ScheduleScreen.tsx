@@ -5,23 +5,14 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { AvailabilitySlot } from '../types/models';
-import { colors, radius, spacing } from '../theme/theme';
-
-function defaultSlot(): { start: string; end: string } {
-  const start = new Date();
-  start.setUTCDate(start.getUTCDate() + 1);
-  start.setUTCMinutes(0, 0, 0);
-  start.setUTCHours(start.getUTCHours() + 1);
-  const end = new Date(start.getTime() + 60 * 60 * 1000);
-  // Drop milliseconds: "2026-12-13T10:00:00Z" is easier to read and edit than "...:00.000Z"
-  return { start: start.toISOString().replace('.000Z', 'Z'), end: end.toISOString().replace('.000Z', 'Z') };
-}
+import { colors, radius, shadows, spacing } from '../theme/theme';
+import { DateTimeField } from '../components/DateTimeField';
+import { formatRange, nextFullHour } from '../utils/datetime';
 
 export const ScheduleScreen: React.FC = () => {
   const {
@@ -34,8 +25,9 @@ export const ScheduleScreen: React.FC = () => {
     refreshSchedule,
   } = useApp();
   // Default suggestion: tomorrow, next full hour, 1 hour long (always in the future).
-  const [startInput, setStartInput] = useState(() => defaultSlot().start);
-  const [endInput, setEndInput] = useState(() => defaultSlot().end);
+  // These are local-time Dates; they are converted to UTC only when sent to the server.
+  const [start, setStart] = useState(() => nextFullHour(1));
+  const [end, setEnd] = useState(() => new Date(nextFullHour(1).getTime() + 60 * 60_000));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
@@ -48,11 +40,17 @@ export const ScheduleScreen: React.FC = () => {
     [slots, currentUser]
   );
 
+  // Moving the start moves the end with it, so the slot keeps its length.
+  const handleStartChange = (next: Date) => {
+    setEnd((prevEnd) => new Date(next.getTime() + Math.max(prevEnd.getTime() - start.getTime(), 15 * 60_000)));
+    setStart(next);
+  };
+
   const handleAdd = async () => {
     if (busy) return;
     setError(null);
     setBusy(true);
-    const res = await addAvailabilitySlot(startInput, endInput);
+    const res = await addAvailabilitySlot(start.toISOString(), end.toISOString());
     setBusy(false);
     if (!res.ok) {
       setError(res.error ?? 'Could not add slot.');
@@ -76,9 +74,7 @@ export const ScheduleScreen: React.FC = () => {
   const renderSlot = ({ item }: { item: AvailabilitySlot }) => (
     <View style={styles.slotCard}>
       <View style={styles.slotInfo}>
-        <Text style={styles.slotTime}>
-          {item.start_time.slice(0, 10)} • {item.start_time.slice(11, 16)} – {item.end_time.slice(11, 16)} UTC
-        </Text>
+        <Text style={styles.slotTime}>{formatRange(item.start_time, item.end_time)}</Text>
         <Text style={[styles.slotStatus, item.is_booked ? styles.booked : styles.open]}>
           {item.is_booked ? 'BOOKED' : 'OPEN'}
         </Text>
@@ -101,26 +97,17 @@ export const ScheduleScreen: React.FC = () => {
         </View>
       )}
 
-      <View style={styles.formCard}>
-        <Text style={styles.title}>Add Availability Window</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Start ISO (e.g. 2026-12-15T16:00:00Z)"
-          autoCapitalize="none"
-          value={startInput}
-          onChangeText={setStartInput}
-        />
-        <TextInput
-          style={styles.input}
-          placeholder="End ISO (e.g. 2026-12-15T17:00:00Z)"
-          autoCapitalize="none"
-          value={endInput}
-          onChangeText={setEndInput}
-        />
-        {(error || scheduleError) && <Text style={styles.error}>{error ?? scheduleError}</Text>}
-        <Pressable style={styles.addBtn} onPress={handleAdd} disabled={busy}>
-          <Text style={styles.addBtnText}>{busy ? 'Adding...' : 'Add Time Slot'}</Text>
-        </Pressable>
+      <View style={styles.formWrap}>
+        <View style={styles.formCard}>
+          <Text style={styles.title}>Add Availability Window</Text>
+          <DateTimeField label="Starts" value={start} onChange={handleStartChange} minimumDate={new Date()} />
+          <DateTimeField label="Ends" value={end} onChange={setEnd} minimumDate={start} />
+          <Text style={styles.hint}>Times are in your local time zone.</Text>
+          {(error || scheduleError) && <Text style={styles.error}>{error ?? scheduleError}</Text>}
+          <Pressable style={styles.addBtn} onPress={handleAdd} disabled={busy}>
+            <Text style={styles.addBtnText}>{busy ? 'Adding...' : 'Add Time Slot'}</Text>
+          </Pressable>
+        </View>
       </View>
 
       <FlatList
@@ -148,23 +135,20 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   bannerText: { color: '#166534', fontSize: 13, fontWeight: '600', flex: 1 },
-  formCard: {
+  formWrap: {
     backgroundColor: colors.surface,
-    padding: spacing.md,
-    gap: 10,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
-  title: { fontSize: 16, fontWeight: '700', color: colors.text },
-  input: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    padding: 10,
-    fontSize: 13,
-    backgroundColor: colors.background,
-    color: colors.text,
+  formCard: {
+    padding: spacing.md,
+    gap: 10,
+    maxWidth: 900,
+    width: '100%',
+    alignSelf: 'center',
   },
+  title: { fontSize: 16, fontWeight: '700', color: colors.text },
+  hint: { fontSize: 12, color: colors.textMuted },
   error: { color: colors.danger, fontSize: 12, fontWeight: '600' },
   addBtn: {
     backgroundColor: colors.primary,
@@ -173,7 +157,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   addBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
-  list: { padding: spacing.md, gap: 10 },
+  list: {
+    padding: spacing.md,
+    gap: 10,
+    maxWidth: 900,
+    width: '100%',
+    alignSelf: 'center',
+  },
   slotCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -183,6 +173,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
+    ...shadows.card,
   },
   slotInfo: { gap: 4 },
   slotTime: { fontSize: 14, fontWeight: '600', color: colors.text },
@@ -191,4 +182,4 @@ const styles = StyleSheet.create({
   booked: { color: colors.textMuted },
   deleteBtn: { padding: 6 },
   empty: { textAlign: 'center', color: colors.textMuted, marginTop: 32 },
-});
+});

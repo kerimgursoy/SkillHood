@@ -1,5 +1,7 @@
 import express from 'express';
+import path from 'path';
 import helmet from 'helmet';
+import { UPLOADS_ROOT } from './controllers/UploadController';
 import { corsMiddleware } from './middleware/cors';
 import { errorHandler } from './middleware/errorHandler';
 import authRoutes from './routes/authRoutes';
@@ -9,14 +11,37 @@ import ratingRoutes from './routes/ratingRoutes';
 import schedulingRoutes from './routes/schedulingRoutes';
 import serviceExchangeRoutes from './routes/serviceExchangeRoutes';
 import skillRoutes from './routes/skillRoutes';
+import uploadRoutes from './routes/uploadRoutes';
 import userRoutes from './routes/userRoutes';
 import { NotFoundError } from './utils/errors';
 
 export function createApp() {
   const app = express();
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      // Allow the Expo web client on localhost:8081 to display avatars and files served from /uploads.
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    })
+  );
   app.use(corsMiddleware);
+
+  // Static files for uploaded avatars & deliverables. Non-image/non-pdf deliverables download as attachments.
+  app.use(
+    '/uploads',
+    express.static(UPLOADS_ROOT, {
+      setHeaders: (res, filePath) => {
+        const ext = path.extname(filePath).toLowerCase();
+        const inlineSafe = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.pdf']);
+        if (!inlineSafe.has(ext)) {
+          res.setHeader('Content-Disposition', 'attachment');
+        }
+      },
+    })
+  );
+
+  // Larger JSON body limit only for base64 file uploads; all other routes stay at 1mb.
+  app.use('/api/uploads', express.json({ limit: '12mb' }), uploadRoutes);
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/health', (_req, res) => {
