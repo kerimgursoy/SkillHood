@@ -44,3 +44,7 @@ yarn-error.*
 coverage/
 google-services.json
 GoogleService-Info.plist
+
+# Firebase service account keys (credentials - never commit)
+*firebase-adminsdk*.json
+serviceAccountKey*.json
