@@ -169,7 +169,15 @@ export const CreateListingModal: React.FC<CreateModalProps> = ({
   const { currentUser, categories, createListing } = useApp();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [categoryId, setCategoryId] = useState(categories[0]?._id ?? 'c1');
+  const [categoryId, setCategoryId] = useState(categories[0]?._id ?? '');
+
+  // The category list is replaced when real data arrives from the backend. If the
+  // remembered id no longer exists (e.g. an old mock id), fall back to the first real one.
+  useEffect(() => {
+    if (categories.length > 0 && !categories.some((c) => c._id === categoryId)) {
+      setCategoryId(categories[0]._id);
+    }
+  }, [categories, categoryId]);
   const [exchangeType, setExchangeType] = useState<ExchangeType>('LIVE');
   const [tierLevel, setTierLevel] = useState<SkillTier>('BEGINNER');
   const [error, setError] = useState<string | null>(null);
@@ -181,15 +189,20 @@ export const CreateListingModal: React.FC<CreateModalProps> = ({
     currentUser?.reputation_factor ?? 1.0
   );
 
-  const handlePublish = () => {
+  const [publishing, setPublishing] = useState(false);
+
+  const handlePublish = async () => {
+    if (publishing) return;
     setError(null);
-    const result = createListing({
+    setPublishing(true);
+    const result = await createListing({
       title,
       description,
       category_id: categoryId,
       exchange_type: exchangeType,
       tier_level: tierLevel,
     });
+    setPublishing(false);
     if (!result.ok) {
       setError(result.error ?? 'Could not publish listing.');
       return;
@@ -274,8 +287,8 @@ export const CreateListingModal: React.FC<CreateModalProps> = ({
               <Pressable style={styles.secondaryBtn} onPress={onClose}>
                 <Text style={styles.secondaryBtnText}>Cancel</Text>
               </Pressable>
-              <Pressable style={styles.primaryBtn} onPress={handlePublish}>
-                <Text style={styles.primaryBtnText}>Publish Skill</Text>
+              <Pressable style={styles.primaryBtn} onPress={handlePublish} disabled={publishing}>
+                <Text style={styles.primaryBtnText}>{publishing ? 'Publishing...' : 'Publish Skill'}</Text>
               </Pressable>
             </View>
           </ScrollView>

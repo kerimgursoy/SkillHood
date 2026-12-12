@@ -97,6 +97,53 @@ const mapApiUser = (u: ApiUser): User => ({
   created_at: u.created_at ?? new Date().toISOString(),
 });
 
+// Backend shapes for marketplace data. populate() turns user_id / category_id into objects.
+interface ApiCategory {
+  _id: string;
+  name: string;
+  base_skill_value: number;
+  description?: string;
+}
+
+interface ApiListing {
+  _id: string;
+  user_id: ApiUser | string | null;
+  category_id: ApiCategory | string | null;
+  title: string;
+  description: string;
+  exchange_type: ExchangeType;
+  tier_level: SkillTier;
+  is_active: boolean;
+  created_at?: string;
+  valuation: ValuationBreakdown | null;
+}
+
+// populate() gives an object; if the referenced document was deleted it gives null.
+const refId = (ref: { _id: string } | string | null | undefined): string =>
+  ref == null ? '' : typeof ref === 'string' ? ref : String(ref._id);
+
+const mapApiCategory = (c: ApiCategory): SkillCategory => ({
+  _id: String(c._id),
+  name: c.name,
+  base_skill_value: c.base_skill_value,
+  // The backend computes demand per request (inside each listing's valuation),
+  // so a category on its own has no fixed demand factor. 1.0 = neutral.
+  demand_factor: 1.0,
+  description: c.description ?? '',
+});
+
+const mapApiListing = (l: ApiListing): SkillListing => ({
+  _id: String(l._id),
+  user_id: refId(l.user_id),
+  category_id: refId(l.category_id),
+  title: l.title,
+  description: l.description,
+  exchange_type: l.exchange_type,
+  tier_level: l.tier_level,
+  is_active: l.is_active,
+  created_at: l.created_at ?? new Date().toISOString(),
+});
+
 const WRONG_PASSWORD_CODES = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'];
 
 // Turn Firebase error codes into messages a user understands
@@ -123,6 +170,10 @@ interface AppContextValue {
   currentUser: User | null;
   /** true while the app checks if Firebase remembered a login from last time */
   authLoading: boolean;
+  /** true while listings/categories are being loaded from the backend */
+  marketplaceLoading: boolean;
+  marketplaceError: string | null;
+  refreshMarketplace: () => Promise<void>;
   users: User[];
   categories: SkillCategory[];
   listings: SkillListing[];
@@ -135,8 +186,8 @@ interface AppContextValue {
   register: (username: string, email: string, password: string) => Promise<ActionResult>;
   logout: () => Promise<void>;
   getListingValuation: (listing: SkillListing) => ValuationBreakdown;
-  createListing: (input: CreateListingInput) => ActionResult;
-  toggleListingActive: (listingId: string) => ActionResult;
+  createListing: (input: CreateListingInput) => Promise<ActionResult>;
+  toggleListingActive: (listingId: string) => Promise<ActionResult>;
   bookLiveSession: (listingId: string, slotId: string) => ActionResult;
   confirmLiveSession: (sessionId: string, asCounterparty?: boolean) => ActionResult;
   cancelLiveSession: (sessionId: string) => ActionResult;
@@ -169,7 +220,11 @@ const AppContext = createContext<AppContextValue | null>(null);
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [users, setUsers] = useState<User[]>(INITIAL_USERS);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
-  const [categories] = useState<SkillCategory[]>(INITIAL_CATEGORIES);
+  const [categories, setCategories] = useState<SkillCategory[]>(INITIAL_CATEGORIES);
+  // Prices calculated by the backend, keyed by listing _id. These are what the server will charge.
+  const [listingValuations, setListingValuations] = useState<Record<string, ValuationBreakdown>>({});
+  const [marketplaceLoading, setMarketplaceLoading] = useState(false);
+  const [marketplaceError, setMarketplaceError] = useState<string | null>(null);
   const [listings, setListings] = useState<SkillListing[]>(INITIAL_LISTINGS);
   const [liveSessions, setLiveSessions] = useState<LiveSession[]>(INITIAL_LIVE_SESSIONS);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>(INITIAL_SERVICE_REQUESTS);
@@ -218,6 +273,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return unsubscribe;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const refreshMarketplace = async (): Promise<void> => {
+    setMarketplaceLoading(true);
+    setMarketplaceError(null);
+    try {
+      const [catData, firstPage, mine] = await Promise.all([
+        apiRequest<{ categories: ApiCategory[] }>('/skills/categories', { withAuth: false }),
+        apiRequest<{ total: number; listings: ApiListing[] }>('/skills?limit=50&page=1', {
+          withAuth: false,
+        }),
+        // Search only returns ACTIVE listings; /mine also returns my hidden ones for the Profile screen.
+        apiRequest<{ listings: ApiListing[] }>('/skills/mine'),
+      ]);
+
+      // The backend returns at most 50 listings per page, so keep asking until we have them all.
+      const all = [...firstPage.listings];
+      for (let page = 2; all.length < firstPage.total && page <= 20; page++) {
+        const next = await apiRequest<{ listings: ApiListing[] }>(`/skills?limit=50&page=${page}`, {
+          withAuth: false,
+        });
+        if (next.listings.length === 0) break;
+        all.push(...next.listings);
+      }
+
+      // Providers arrive inside each listing; add them to `users` so cards can show @username.
+      const providers = new Map<string, User>();
+      const valuations: Record<string, ValuationBreakdown> = {};
+      for (const l of all) {
+        if (l.user_id && typeof l.user_id === 'object') {
+          const p = l.user_id as ApiUser;
+          providers.set(String(p._id), mapApiUser({ ...p, email: p.email ?? '' }));
+        }
+        if (l.valuation) valuations[String(l._id)] = l.valuation;
+      }
+
+      setCategories(catData.categories.map(mapApiCategory));
+      // Merge: marketplace listings + my own (hidden ones included). Same _id -> keep one copy.
+      const merged = new Map<string, SkillListing>();
+      for (const l of all) merged.set(String(l._id), mapApiListing(l));
+      for (const l of mine.listings) merged.set(String(l._id), mapApiListing(l));
+      setListings([...merged.values()]);
+      setListingValuations(valuations);
+      setUsers((prev) => {
+        // Keep everything we already know (e.g. the signed-in user's email and wallet),
+        // only add providers we haven't seen yet.
+        const known = new Set(prev.map((u) => u._id));
+        return [...prev, ...[...providers.values()].filter((p) => !known.has(p._id))];
+      });
+    } catch (err) {
+      setMarketplaceError(err instanceof Error ? err.message : 'Could not load the marketplace.');
+    } finally {
+      setMarketplaceLoading(false);
+    }
+  };
+
+  // Load real listings as soon as someone is signed in.
+  useEffect(() => {
+    if (currentUserId) refreshMarketplace();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUserId]);
 
   const login = async (email: string, password: string): Promise<ActionResult> => {
     const cleanEmail = email.trim().toLowerCase();
@@ -310,6 +425,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const getListingValuation = (listing: SkillListing): ValuationBreakdown => {
+    // Prefer the backend's price: it includes the tier multiplier and live demand,
+    // which the local formula below does not know about.
+    const fromServer = listingValuations[listing._id];
+    if (fromServer) return fromServer;
     const category = categories.find((c) => c._id === listing.category_id);
     const provider = users.find((u) => u._id === listing.user_id);
     return calculateCreditValuation(
@@ -388,35 +507,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  const createListing = (input: CreateListingInput): ActionResult => {
+  const createListing = async (input: CreateListingInput): Promise<ActionResult> => {
     if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    // Same limits as the backend's createListingSchema, checked here too so the user gets
+    // instant feedback without a network round-trip.
     if (input.title.trim().length < 4) return { ok: false, error: 'Title must be at least 4 characters.' };
     if (input.description.trim().length < 10) return { ok: false, error: 'Description must be at least 10 characters.' };
 
-    const newListing: SkillListing = {
-      _id: `l_${Date.now()}`,
-      user_id: currentUser._id,
-      category_id: input.category_id,
-      title: input.title.trim(),
-      description: input.description.trim(),
-      exchange_type: input.exchange_type,
-      tier_level: input.tier_level,
-      is_active: true,
-      created_at: new Date().toISOString(),
-    };
-
-    setListings((prev) => [newListing, ...prev]);
+    try {
+      await apiRequest('/skills', {
+        method: 'POST',
+        body: {
+          title: input.title.trim(),
+          description: input.description.trim(),
+          category_id: input.category_id,
+          exchange_type: input.exchange_type,
+          tier_level: input.tier_level,
+        },
+      });
+    } catch (err) {
+      return { ok: false, error: authErrorMessage(err) };
+    }
+    // Reload so the new listing shows up with the backend's price.
+    await refreshMarketplace();
     return { ok: true };
   };
 
-  const toggleListingActive = (listingId: string): ActionResult => {
+  const toggleListingActive = async (listingId: string): Promise<ActionResult> => {
     if (!currentUser) return { ok: false, error: 'You must be signed in.' };
     const target = listings.find((l) => l._id === listingId && l.user_id === currentUser._id);
     if (!target) return { ok: false, error: 'Listing not found.' };
 
+    try {
+      await apiRequest(`/skills/${listingId}`, {
+        method: 'PUT',
+        body: { is_active: !target.is_active },
+      });
+    } catch (err) {
+      return { ok: false, error: authErrorMessage(err) };
+    }
+    // Update this screen right away, then reload so Explore and prices match the server.
     setListings((prev) =>
-      prev.map((l) => (l._id === listingId ? { ...l, is_active: !l.is_active } : l))
+      prev.map((l) => (l._id === listingId ? { ...l, is_active: !target.is_active } : l))
     );
+    refreshMarketplace();
     return { ok: true };
   };
 
@@ -789,6 +923,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value={{
         currentUser,
         authLoading,
+        marketplaceLoading,
+        marketplaceError,
+        refreshMarketplace,
         users,
         categories,
         listings,

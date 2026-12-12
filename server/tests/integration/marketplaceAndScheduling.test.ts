@@ -96,6 +96,32 @@ describe('Integration: Marketplace & Scheduling (SKILL-001..004, SCHD-001..003)'
 
     const afterDelSearch = await request(app).get('/api/skills?q=TypeScript');
     expect(afterDelSearch.body.total).toBe(0);
+
+    // Owner still sees the hidden listing in /mine (so it can be re-activated from Profile)
+    const mineRes = await request(app)
+      .get('/api/skills/mine')
+      .set('Authorization', 'Bearer token-alice');
+    expect(mineRes.status).toBe(200);
+    expect(mineRes.body.listings).toHaveLength(1);
+    expect(mineRes.body.listings[0].is_active).toBe(false);
+
+    // Non-owner cannot re-activate -> 403
+    const bobReactivate = await request(app)
+      .put(`/api/skills/${skillId}`)
+      .set('Authorization', 'Bearer token-bob')
+      .send({ is_active: true });
+    expect(bobReactivate.status).toBe(403);
+
+    // Owner re-activates -> back in search
+    const reactivate = await request(app)
+      .put(`/api/skills/${skillId}`)
+      .set('Authorization', 'Bearer token-alice')
+      .send({ is_active: true });
+    expect(reactivate.status).toBe(200);
+    expect(reactivate.body.listing.is_active).toBe(true);
+
+    const afterReactivate = await request(app).get('/api/skills?q=TypeScript');
+    expect(afterReactivate.body.total).toBe(1);
   });
 
   test('SCHD-001..003: manages availability slots, rejects invalid/overlapping ranges and booked deletion', async () => {

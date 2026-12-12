@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
+  RefreshControl,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,7 +19,15 @@ import { colors, radius, spacing } from '../theme/theme';
 type TypeFilter = 'ALL' | ExchangeType;
 
 export const ExploreScreen: React.FC = () => {
-  const { listings, categories, users, getListingValuation } = useApp();
+  const {
+    listings,
+    categories,
+    users,
+    getListingValuation,
+    marketplaceLoading,
+    marketplaceError,
+    refreshMarketplace,
+  } = useApp();
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
@@ -70,7 +80,7 @@ export const ExploreScreen: React.FC = () => {
 
         <View style={styles.cardFooter}>
           <Text style={styles.metaText}>
-            @{provider?.username} • ★ {provider?.reputation_score.toFixed(1)}
+            @{provider?.username ?? 'unknown'} • ★ {provider?.reputation_score?.toFixed(1) ?? '–'}
           </Text>
           <Text style={styles.categoryText}>
             {category?.name} • {item.tier_level}
@@ -147,8 +157,28 @@ export const ExploreScreen: React.FC = () => {
         keyExtractor={(item) => item._id}
         renderItem={renderCard}
         contentContainerStyle={styles.listContent}
+        // Pull down to reload listings from the backend
+        refreshControl={
+          <RefreshControl refreshing={marketplaceLoading} onRefresh={refreshMarketplace} />
+        }
+        ListHeaderComponent={
+          marketplaceError ? (
+            <Pressable style={styles.errorBox} onPress={refreshMarketplace}>
+              <Text style={styles.errorText}>{marketplaceError}</Text>
+              <Text style={styles.errorRetry}>Tap to retry</Text>
+            </Pressable>
+          ) : undefined
+        }
         ListEmptyComponent={
-          <Text style={styles.empty}>No skills match your current filters.</Text>
+          marketplaceLoading ? (
+            <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />
+          ) : (
+            <Text style={styles.empty}>
+              {listings.length === 0
+                ? 'No skills listed yet. Tap + to add the first one.'
+                : 'No skills match your current filters.'}
+            </Text>
+          )
         }
       />
 
@@ -256,4 +286,12 @@ const styles = StyleSheet.create({
   metaText: { fontSize: 12, fontWeight: '600', color: colors.text },
   categoryText: { fontSize: 12, color: colors.textMuted },
   empty: { textAlign: 'center', color: colors.textMuted, marginTop: 40 },
+  errorBox: {
+    backgroundColor: '#FEE2E2',
+    borderRadius: radius.sm,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  errorText: { color: colors.danger, fontSize: 13, fontWeight: '500' },
+  errorRetry: { color: colors.danger, fontSize: 12, marginTop: 4, fontWeight: '700' },
 });

@@ -138,25 +138,42 @@ export class SkillListingController {
     }
   }
 
+  /** GET /skills/mine -> all of the caller's listings, hidden ones included (search shows only active). */
+  static async listMyListings(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) throw new UnauthorizedError();
+      const listings = await SkillListing.find({ user_id: userId })
+        .sort({ created_at: -1 })
+        .populate('category_id', 'name base_skill_value description')
+        .lean();
+      res.status(200).json({ listings });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async updateListing(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const userId = req.user?.userId;
       if (!userId) throw new UnauthorizedError();
 
+      // Hidden listings can still be edited by their owner (that's how they get re-published).
       const listing = await SkillListing.findById(req.params.skillId);
-      if (!listing || !listing.is_active) {
+      if (!listing) {
         throw new NotFoundError('Skill listing not found.');
       }
       if (listing.user_id.toString() !== userId) {
         throw new ForbiddenError('Only the listing owner can update this listing.');
       }
 
-      const { title, description, category_id, exchange_type, tier_level } = req.body as {
+      const { title, description, category_id, exchange_type, tier_level, is_active } = req.body as {
         title?: string;
         description?: string;
         category_id?: string;
         exchange_type?: 'LIVE' | 'SERVICE';
         tier_level?: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
+        is_active?: boolean;
       };
 
       if (category_id) {
@@ -168,6 +185,7 @@ export class SkillListingController {
       if (description !== undefined) listing.description = description.trim();
       if (exchange_type !== undefined) listing.exchange_type = exchange_type;
       if (tier_level !== undefined) listing.tier_level = tier_level;
+      if (is_active !== undefined) listing.is_active = is_active;
 
       await listing.save();
       res.status(200).json({ listing });

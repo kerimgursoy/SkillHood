@@ -134,9 +134,11 @@ export const ProfileScreen: React.FC = () => {
               </View>
               <Pressable
                 style={styles.toggleBtn}
-                onPress={() => {
-                  const res = toggleListingActive(item._id);
-                  if (res.ok) showToast('Listing visibility updated.');
+                onPress={async () => {
+                  setError(null);
+                  const res = await toggleListingActive(item._id);
+                  if (res.ok) showToast(item.is_active ? 'Listing hidden.' : 'Listing is live again.');
+                  else setError(res.error ?? 'Could not update listing.');
                 }}
               >
                 <Text style={styles.toggleText}>{item.is_active ? 'Hide' : 'Activate'}</Text>

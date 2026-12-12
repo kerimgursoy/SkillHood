@@ -24,11 +24,16 @@ const createListingSchema = z.object({
   tier_level: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']),
 });
 
-const updateListingSchema = createListingSchema.partial();
+// is_active lets the owner hide (false) or re-publish (true) a listing.
+const updateListingSchema = createListingSchema.partial().extend({
+  is_active: z.boolean().optional(),
+});
 
 router.get('/categories', SkillListingController.listCategories);
 router.get('/', validateRequest({ query: searchQuerySchema }), SkillListingController.searchListings);
 router.post('/', verifyToken, validateRequest({ body: createListingSchema }), SkillListingController.createListing);
+// Must stay above '/:skillId', otherwise Express would treat "mine" as a listing id.
+router.get('/mine', verifyToken, SkillListingController.listMyListings);
 router.get(
   '/:skillId',
   validateRequest({ params: z.object({ skillId: objectIdSchema }) }),
