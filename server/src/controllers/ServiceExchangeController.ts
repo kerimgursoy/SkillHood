@@ -18,6 +18,8 @@ const ALLOWED_TRANSITIONS: Record<ServiceStatus, ServiceStatus[]> = {
   IN_PROGRESS: ['COMPLETED'],
   COMPLETED: [],
   DISPUTED: [],
+  // Only reachable through POST /:serviceId/cancel (needs a refund), never through /status.
+  CANCELLED: [],
 };
 
 export function isValidServiceTransition(from: ServiceStatus, to: ServiceStatus): boolean {
@@ -264,6 +266,68 @@ export class ServiceExchangeController {
         service_request: settled.serviceReq,
         transaction: settled.tx,
       });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /serviceexchanges/:serviceId/cancel
+   * Requester withdraws, or provider declines, a request that has NOT been accepted yet.
+   * Status change and escrow refund happen in one transaction.
+   */
+  static async cancelServiceRequest(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) throw new UnauthorizedError();
+      const serviceId = req.params.serviceId;
+
+      const result = await runInTransaction(async (dbSession) => {
+        const serviceReq = await ServiceRequest.findById(serviceId).session(dbSession);
+        if (!serviceReq) throw new NotFoundError('Service request not found.');
+
+        if (serviceReq.status !== 'REQUESTED') {
+          throw new ConflictError(
+            'Only requests that have not been accepted yet can be withdrawn or declined.'
+          );
+        }
+
+        const byRequester = serviceReq.requester_id.toString() === userId;
+        serviceReq.status = 'CANCELLED';
+        await serviceReq.save({ session: dbSession });
+
+        await CreditEngineService.releaseEscrow({
+          referenceExchangeId: serviceReq._id,
+          session: dbSession,
+        });
+
+        await AuditLog.create(
+          [
+            {
+              user_id: userId,
+              action: byRequester ? 'SERVICE_WITHDRAWN' : 'SERVICE_DECLINED',
+              metadata: { service_id: serviceId, refunded_credits: serviceReq.agreed_credits },
+            },
+          ],
+          { session: dbSession }
+        );
+
+        return { serviceReq, byRequester };
+      });
+
+      const { serviceReq, byRequester } = result;
+      await NotificationService.notifyUser({
+        userId: byRequester ? serviceReq.provider_id : serviceReq.requester_id,
+        title: byRequester ? 'Service Request Withdrawn' : 'Service Request Declined',
+        message: byRequester
+          ? 'The requester withdrew their service request.'
+          : `The provider declined your request. ${serviceReq.agreed_credits} escrowed credits were refunded.`,
+        type: 'SERVICE_CANCELLED',
+        actionUrl: `/serviceexchanges/${serviceId}`,
+        payload: { serviceId },
+      });
+
+      res.status(200).json({ service_request: serviceReq });
     } catch (err) {
       next(err);
     }

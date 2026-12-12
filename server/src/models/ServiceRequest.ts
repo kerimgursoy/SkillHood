@@ -42,7 +42,7 @@ const serviceRequestSchema = new Schema<IServiceRequest>(
     factor_breakdown: { type: factorBreakdownSchema, required: true },
     status: {
       type: String,
-      enum: ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'DISPUTED'],
+      enum: ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'DISPUTED', 'CANCELLED'],
       default: 'REQUESTED',
       index: true,
     },

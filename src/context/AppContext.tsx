@@ -73,7 +73,7 @@ interface ApiUser {
   email: string;
   bio?: string | null;
   avatar_url?: string | null;
-  wallet?: { available_balance?: number; escrow_balance?: number };
+  wallet?: { available_balance?: number; escrow_balance?: number; lifetime_earned?: number };
   reputation_score?: number;
   reputation_factor?: number;
   is_active?: boolean;
@@ -90,6 +90,7 @@ const mapApiUser = (u: ApiUser): User => ({
   wallet: {
     available_balance: u.wallet?.available_balance ?? 0,
     escrow_balance: u.wallet?.escrow_balance ?? 0,
+    lifetime_earned: u.wallet?.lifetime_earned ?? 0,
   },
   reputation_score: u.reputation_score ?? 4.0,
   reputation_factor: u.reputation_factor ?? 1.0,
@@ -266,8 +267,6 @@ const collectPeople = (refs: ApiPerson[], into: Map<string, User>) => {
   }
 };
 
-const NOT_CONNECTED_YET = true;
-
 const WRONG_PASSWORD_CODES = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'];
 
 // Turn Firebase error codes into messages a user understands
@@ -331,13 +330,19 @@ interface AppContextValue {
     deadlineIso: string,
     idempotencyKey: string
   ) => Promise<ActionResult>;
+  /** Provider only: move the task one step forward and/or attach a deliverable link + notes */
   updateServiceStatus: (
     requestId: string,
-    status: ServiceStatus,
+    status?: ServiceStatus,
     deliverableUrl?: string,
     deliverableNotes?: string
-  ) => ActionResult;
-  signOffServiceRequest: (requestId: string) => ActionResult;
+  ) => Promise<ActionResult>;
+  /** Requester only: approve the work -> server pays the provider from escrow */
+  signOffServiceRequest: (requestId: string) => Promise<ActionResult>;
+  /** Requester withdraws / provider declines a request that is not accepted yet (refunds escrow) */
+  withdrawServiceRequest: (requestId: string) => Promise<ActionResult>;
+  /** Either party: freeze the escrow with a reason */
+  raiseServiceDispute: (requestId: string, reason: string) => Promise<ActionResult>;
 
   submitRating: (
     rateeId: string,
@@ -497,7 +502,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setWalletError(null);
     try {
       const [walletData, txData] = await Promise.all([
-        apiRequest<{ wallet: { available_balance: number; escrow_balance: number } }>('/credits/wallet'),
+        apiRequest<{
+          wallet: { available_balance: number; escrow_balance: number; lifetime_earned?: number };
+        }>('/credits/wallet'),
         apiRequest<{ transactions: ApiTransaction[] }>('/credits/transactions?limit=100'),
       ]);
       if (seq !== walletRequestSeq.current) return; // a newer reload started -> ignore this one
@@ -521,6 +528,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 wallet: {
                   available_balance: walletData.wallet.available_balance,
                   escrow_balance: walletData.wallet.escrow_balance,
+                  lifetime_earned: walletData.wallet.lifetime_earned ?? 0,
                 },
               }
             : u
@@ -949,55 +957,85 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  const updateServiceStatus = (
+  const updateServiceStatus = async (
     requestId: string,
-    status: ServiceStatus,
+    status?: ServiceStatus,
     deliverableUrl?: string,
     deliverableNotes?: string
-  ): ActionResult => {
-    // TEMPORARY (step 7b): the old local-only version changed the wallet without the server.
-    // Blocked until it is connected to the backend in step 7c.
-    if (NOT_CONNECTED_YET) return { ok: false, error: 'Service task actions are being connected to the server.' };
+  ): Promise<ActionResult> => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
     const reqItem = serviceRequests.find((r) => r._id === requestId);
     if (!reqItem) return { ok: false, error: 'Service request not found.' };
-    if (reqItem.status === 'COMPLETED') {
-      return { ok: false, error: 'Completed requests cannot be modified.' };
+
+    const body: Record<string, unknown> = {};
+    if (status) body.status = status;
+    const url = deliverableUrl?.trim();
+    if (url) {
+      // The server only accepts full URLs (http/https) and at most 10 of them.
+      if (!/^https?:\/\/\S+$/i.test(url)) {
+        return { ok: false, error: 'The deliverable link must start with http:// or https://' };
+      }
+      if (reqItem.deliverable_urls.length >= 10) {
+        return { ok: false, error: 'A task can have at most 10 deliverable links.' };
+      }
+      // The server REPLACES the list, so send the old links plus the new one.
+      body.deliverable_urls = [...reqItem.deliverable_urls, url];
     }
+    const notes = deliverableNotes?.trim();
+    if (notes) {
+      if (notes.length > 2000) return { ok: false, error: 'Notes can be at most 2000 characters.' };
+      body.deliverable_notes = notes;
+    }
+    if (Object.keys(body).length === 0) return { ok: false, error: 'Nothing to update.' };
 
-    const cleanUrl = deliverableUrl?.trim();
-    const cleanNotes = deliverableNotes?.trim();
-
-    setServiceRequests((prev) =>
-      prev.map((r) => {
-        if (r._id !== requestId) return r;
-        const nextUrls =
-          cleanUrl && !r.deliverable_urls.includes(cleanUrl)
-            ? [...r.deliverable_urls, cleanUrl]
-            : r.deliverable_urls;
-        return {
-          ...r,
-          status,
-          deliverable_notes: cleanNotes || r.deliverable_notes,
-          deliverable_urls: nextUrls,
-        };
-      })
-    );
+    try {
+      await apiRequest(`/serviceexchanges/${requestId}/status`, { method: 'PUT', body });
+    } catch (err) {
+      await refreshExchanges();
+      return { ok: false, error: authErrorMessage(err) };
+    }
+    await refreshExchanges();
     return { ok: true };
   };
 
-  const signOffServiceRequest = (requestId: string): ActionResult => {
-    // TEMPORARY (step 7b): the old local-only version changed the wallet without the server.
-    // Blocked until it is connected to the backend in step 7c.
-    if (NOT_CONNECTED_YET) return { ok: false, error: 'Service task actions are being connected to the server.' };
-    const reqItem = serviceRequests.find((r) => r._id === requestId);
-    if (!reqItem) return { ok: false, error: 'Service request not found.' };
-    if (reqItem.status === 'COMPLETED') return { ok: false, error: 'Already completed.' };
+  const signOffServiceRequest = async (requestId: string): Promise<ActionResult> => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    try {
+      await apiRequest(`/serviceexchanges/${requestId}/sign-off`, { method: 'POST', body: {} });
+    } catch (err) {
+      await refreshExchanges();
+      return { ok: false, error: authErrorMessage(err) };
+    }
+    // Escrow left my wallet and was paid to the provider.
+    await Promise.all([refreshExchanges(), refreshWallet()]);
+    return { ok: true };
+  };
 
-    setServiceRequests((prev) =>
-      prev.map((r) => (r._id === requestId ? { ...r, status: 'COMPLETED' } : r))
-    );
-    settleEscrowCredits(reqItem.requester_id, reqItem.provider_id, reqItem.agreed_credits);
-    markTransactionStatus(reqItem._id, 'COMPLETED');
+  const withdrawServiceRequest = async (requestId: string): Promise<ActionResult> => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    try {
+      await apiRequest(`/serviceexchanges/${requestId}/cancel`, { method: 'POST', body: {} });
+    } catch (err) {
+      await refreshExchanges(); // e.g. 409: the provider accepted it a moment ago
+      return { ok: false, error: authErrorMessage(err) };
+    }
+    // The requester's escrow comes back to "available".
+    await Promise.all([refreshExchanges(), refreshWallet()]);
+    return { ok: true };
+  };
+
+  const raiseServiceDispute = async (requestId: string, reason: string): Promise<ActionResult> => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    const text = reason.trim();
+    if (text.length < 5) return { ok: false, error: 'Explain the problem in at least 5 characters.' };
+    if (text.length > 1000) return { ok: false, error: 'The reason can be at most 1000 characters.' };
+    try {
+      await apiRequest(`/serviceexchanges/${requestId}/dispute`, { method: 'POST', body: { reason: text } });
+    } catch (err) {
+      await refreshExchanges();
+      return { ok: false, error: authErrorMessage(err) };
+    }
+    await Promise.all([refreshExchanges(), refreshWallet()]);
     return { ok: true };
   };
 
@@ -1200,6 +1238,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createServiceRequest,
         updateServiceStatus,
         signOffServiceRequest,
+        raiseServiceDispute,
+        withdrawServiceRequest,
         submitRating,
         addAvailabilitySlot,
         deleteAvailabilitySlot,

@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import {
   Platform,
   Pressable,
@@ -22,7 +23,36 @@ export const ProfileScreen: React.FC = () => {
     toggleListingActive,
     exportUserData,
     deleteAccount,
+    transactions,
+    refreshWallet,
   } = useApp();
+  const navigation = useNavigation();
+
+  // Reload ledger + lifetime earnings when Profile opens, so the summary is current.
+  useFocusEffect(
+    useCallback(() => {
+      refreshWallet();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [])
+  );
+
+  // Track record: every exchange that was actually paid out has exactly one COMPLETED transaction.
+  const trackRecord = useMemo(() => {
+    const me = currentUser?._id;
+    const done = transactions.filter(
+      (t) => t.status === 'COMPLETED' && (t.sender_id === me || t.receiver_id === me)
+    );
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const earnedFromLedger = done.filter((t) => t.receiver_id === me).reduce((sum, t) => sum + t.amount, 0);
+    return {
+      completed: done.length,
+      taught: done.filter((t) => t.receiver_id === me).length,
+      learned: done.filter((t) => t.sender_id === me).length,
+      // The server's lifetime total is exact even beyond the 100 transactions the app loads.
+      earned: round2(currentUser?.wallet.lifetime_earned ?? earnedFromLedger),
+      spent: round2(done.filter((t) => t.sender_id === me).reduce((sum, t) => sum + t.amount, 0)),
+    };
+  }, [transactions, currentUser]);
 
   const [username, setUsername] = useState(currentUser?.username ?? '');
   const [bio, setBio] = useState(currentUser?.bio ?? '');
@@ -122,6 +152,31 @@ export const ProfileScreen: React.FC = () => {
           <Text style={styles.bannerText}>{banner}</Text>
         </View>
       )}
+
+      <Pressable style={styles.card} onPress={() => navigation.navigate('Exchanges' as never)}>
+        <View style={styles.trackHeader}>
+          <Text style={styles.cardTitle}>Track Record</Text>
+          <Text style={styles.trackLink}>See all in Exchanges ›</Text>
+        </View>
+        <View style={styles.statRow}>
+          <View style={styles.stat}>
+            <Text style={styles.statValue}>{trackRecord.completed}</Text>
+            <Text style={styles.muted}>completed</Text>
+          </View>
+          <View style={styles.stat}>
+            <Text style={[styles.statValue, { color: colors.success }]}>{trackRecord.earned.toFixed(2)}</Text>
+            <Text style={styles.muted}>CR earned</Text>
+          </View>
+          <View style={styles.stat}>
+            <Text style={styles.statValue}>{trackRecord.spent.toFixed(2)}</Text>
+            <Text style={styles.muted}>CR spent</Text>
+          </View>
+        </View>
+        <Text style={styles.muted}>
+          {trackRecord.taught} as teacher/provider • {trackRecord.learned} as learner/requester • ★{' '}
+          {currentUser?.reputation_score.toFixed(2)}
+        </Text>
+      </Pressable>
 
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Account & Reputation</Text>
@@ -254,6 +309,17 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
   meta: { fontSize: 13, color: colors.textMuted },
   muted: { fontSize: 12, color: colors.textMuted },
+  trackHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  trackLink: { fontSize: 12, color: colors.primary, fontWeight: '700' },
+  statRow: { flexDirection: 'row', gap: spacing.sm },
+  stat: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: spacing.sm,
+    backgroundColor: colors.background,
+    borderRadius: radius.sm,
+  },
+  statValue: { fontSize: 18, fontWeight: '800', color: colors.text },
   input: {
     borderWidth: 1,
     borderColor: colors.border,

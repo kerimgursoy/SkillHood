@@ -226,6 +226,60 @@ describe('Integration: Service Exchanges & Ratings (SERV-001..005, REPU-001..003
     expect(pastDeadline.status).toBe(400);
   });
 
+  test('SERV-007: withdraw/decline only while REQUESTED; refund is exact; outsiders blocked', async () => {
+    const { bob, listing } = await setupServiceListing();
+    const make = (key: string) =>
+      request(app)
+        .post('/api/serviceexchanges')
+        .set('Authorization', 'Bearer token-bob')
+        .send({
+          skill_id: listing._id.toString(),
+          description: 'Please review the onboarding copy for clarity.',
+          duration_minutes: 60,
+          idempotency_key: key,
+        });
+
+    // Requester withdraws -> CANCELLED, wallet back to 100 / 0
+    const r1 = await make('withdraw_1');
+    expect(r1.status).toBe(201); // fail here with a clear message if the request itself is rejected
+    const id1 = r1.body.service_request._id;
+    const outsider = await request(app)
+      .post(`/api/serviceexchanges/${id1}/cancel`)
+      .set('Authorization', 'Bearer token-charlie');
+    expect(outsider.status).toBe(403);
+    const withdraw = await request(app)
+      .post(`/api/serviceexchanges/${id1}/cancel`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(withdraw.status).toBe(200);
+    expect(withdraw.body.service_request.status).toBe('CANCELLED');
+    const bobAfter = await User.findById(bob._id).lean();
+    expect(bobAfter?.wallet.available_balance).toBe(100);
+    expect(bobAfter?.wallet.escrow_balance).toBe(0);
+    const again = await request(app)
+      .post(`/api/serviceexchanges/${id1}/cancel`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(again.status).toBe(409);
+
+    // Provider declines a new request -> refunded too
+    const r2 = await make('withdraw_2');
+    const decline = await request(app)
+      .post(`/api/serviceexchanges/${r2.body.service_request._id}/cancel`)
+      .set('Authorization', 'Bearer token-alice');
+    expect(decline.status).toBe(200);
+
+    // Once accepted, it can no longer be withdrawn
+    const r3 = await make('withdraw_3');
+    const id3 = r3.body.service_request._id;
+    await request(app)
+      .put(`/api/serviceexchanges/${id3}/status`)
+      .set('Authorization', 'Bearer token-alice')
+      .send({ status: 'ACCEPTED' });
+    const late = await request(app)
+      .post(`/api/serviceexchanges/${id3}/cancel`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(late.status).toBe(409);
+  });
+
   test('SERV-005: raising a dispute freezes escrowed credits and blocks sign-off', async () => {
     const { listing } = await setupServiceListing();
 

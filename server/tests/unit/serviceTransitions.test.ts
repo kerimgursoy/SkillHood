@@ -13,5 +13,8 @@ describe('Service Exchange Status Transitions (SERV-002)', () => {
     expect(isValidServiceTransition('ACCEPTED', 'COMPLETED')).toBe(false);
     expect(isValidServiceTransition('COMPLETED', 'IN_PROGRESS')).toBe(false);
     expect(isValidServiceTransition('DISPUTED', 'COMPLETED')).toBe(false);
+    // CANCELLED is final, and cannot be reached through a plain status update
+    expect(isValidServiceTransition('CANCELLED', 'ACCEPTED')).toBe(false);
+    expect(isValidServiceTransition('REQUESTED', 'CANCELLED')).toBe(false);
   });
 });

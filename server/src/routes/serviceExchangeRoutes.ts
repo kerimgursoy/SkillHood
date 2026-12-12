@@ -56,6 +56,13 @@ router.post(
   ServiceExchangeController.completeTaskSignOff
 );
 router.post(
+  '/:serviceId/cancel',
+  verifyToken,
+  validateRequest({ params: serviceIdParams }),
+  checkParticipation('SERVICE', 'serviceId'),
+  ServiceExchangeController.cancelServiceRequest
+);
+router.post(
   '/:serviceId/dispute',
   verifyToken,
   validateRequest({ params: serviceIdParams, body: disputeSchema }),
