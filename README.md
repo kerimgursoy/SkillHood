@@ -1,58 +1,53 @@
-Markdown
 # SkillHood Mobile
 
-SkillHood is a cross-platform mobile client built with React Native, Expo, and TypeScript for peer-to-peer skill and service exchanges powered by an internal credit economy, escrow locks, dual confirmation, time-decaying reputation scoring, and GDPR/KVKK privacy controls.
+Cross-platform Expo / React Native mobile app with an Express + MongoDB + Firebase backend for peer-to-peer skill and service exchanges.
 
 ## Prerequisites
 
 - **Node.js (LTS)** and `npm`
 - **Git**
-- **VS Code** (or your preferred code editor)
-- **Browser** (Chrome/Edge/Firefox with DevTools device toolbar for web simulation) or **Android Studio** (for Android emulator) or **Expo Go** (on a physical device)
+- *(Optional)* **Docker Desktop** — if not installed, the startup script automatically runs a persistent local MongoDB Replica Set.
+- *(Optional)* **Expo Go** on a physical phone.
 
-## Installation
+## Setup
 
-1. Clone the repository and enter the project directory:
+1. Install dependencies in both folders:
 
 ```bash
-git clone [https://github.com/kerimgursoy/SkillHood.git](https://github.com/kerimgursoy/SkillHood.git)
-cd SkillHood
-Install dependencies:
-
-Bash
 npm install
-If you are starting from a fresh Expo template instead of cloning this repository, install the required packages:
+cd server && npm install && cd ..
+```
 
-Bash
-npx expo install react-native-web react-dom @expo/metro-runtime
-npx expo install @react-navigation/native @react-navigation/native-stack @react-navigation/bottom-tabs react-native-screens react-native-safe-area-context @expo/vector-icons
-Running & Simulating Across Platforms
-Windows, Linux, and macOS (Browser Mobile Simulation — Recommended)
-Bash
-npx expo start --web
-Open the local URL in your browser, press F12 (Cmd + Option + I on macOS), enable the device toolbar, and choose a mobile viewport (such as iPhone 14 Pro or Pixel 7).
+2. Configure your local environment files from the templates (never commit them):
+   - Copy `.env.example` → `.env`
+   - Copy `server/.env.example` → `server/.env`
+   - Place your Firebase Admin service account JSON file in the project root and reference it in `server/.env`.
 
-Windows, Linux, and macOS (Android Emulator)
-Install Android Studio and create an Android Virtual Device (AVD) in Device Manager.
+## Run With One Command
 
-Start the emulator, then run:
+Starts MongoDB Replica Set, seeds initial categories if empty, starts the backend API, and launches Expo. Press `Ctrl+C` to stop everything cleanly.
 
-Bash
-npx expo start
-Press a in the terminal to launch on the Android emulator.
+```bash
+# Web
+npm run dev:all
 
-macOS Only (iOS Simulator)
-With Xcode installed on macOS:
+# Phone (Expo Go) / Emulator
+npm run dev:phone
+```
 
-Bash
-npx expo start
-Press i in the terminal to launch on the iOS Simulator.
+### Testing on a Physical Phone (LAN)
 
-Physical Phone (Android & iOS via Expo Go)
-Install Expo Go on your phone, connect your computer and phone to the same network, run npx expo start, and scan the QR code.
+1. Connect your computer and phone to the same Wi-Fi network.
+2. In `.env`, set `EXPO_PUBLIC_API_URL` to your computer's local Wi-Fi IP (`http://<YOUR_LAN_IP>:4000/api`).
+3. Run `npm run dev:phone` and scan the QR code in Expo Go.
 
-Type Checking
-Run TypeScript without emitting build files to verify types across the project:
+## Tests & Lint
 
-Bash
+```bash
+# Backend tests & typecheck
+cd server && npm test && npm run typecheck
+
+# Frontend typecheck & lint
 npx tsc --noEmit
+npx expo lint
+```

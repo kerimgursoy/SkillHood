@@ -24,10 +24,10 @@ export const ScheduleScreen: React.FC = () => {
     scheduleError,
     refreshSchedule,
   } = useApp();
-  // Default suggestion: tomorrow, next full hour, 1 hour long (always in the future).
+  // Default suggestion: today, next full hour, 1 hour long (always in the future).
   // These are local-time Dates; they are converted to UTC only when sent to the server.
-  const [start, setStart] = useState(() => nextFullHour(1));
-  const [end, setEnd] = useState(() => new Date(nextFullHour(1).getTime() + 60 * 60_000));
+  const [start, setStart] = useState(() => nextFullHour(0));
+  const [end, setEnd] = useState(() => new Date(nextFullHour(0).getTime() + 60 * 60_000));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
@@ -97,25 +97,25 @@ export const ScheduleScreen: React.FC = () => {
         </View>
       )}
 
-      <View style={styles.formWrap}>
-        <View style={styles.formCard}>
-          <Text style={styles.title}>Add Availability Window</Text>
-          <DateTimeField label="Starts" value={start} onChange={handleStartChange} minimumDate={new Date()} />
-          <DateTimeField label="Ends" value={end} onChange={setEnd} minimumDate={start} />
-          <Text style={styles.hint}>Times are in your local time zone.</Text>
-          {(error || scheduleError) && <Text style={styles.error}>{error ?? scheduleError}</Text>}
-          <Pressable style={styles.addBtn} onPress={handleAdd} disabled={busy}>
-            <Text style={styles.addBtnText}>{busy ? 'Adding...' : 'Add Time Slot'}</Text>
-          </Pressable>
-        </View>
-      </View>
-
       <FlatList
         data={mySlots}
         keyExtractor={(item) => item._id}
         renderItem={renderSlot}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.list}
         refreshControl={<RefreshControl refreshing={scheduleLoading} onRefresh={refreshSchedule} />}
+        ListHeaderComponent={
+          <View style={styles.formCard}>
+            <Text style={styles.title}>Add Availability Window</Text>
+            <DateTimeField label="Starts" value={start} onChange={handleStartChange} minimumDate={new Date()} />
+            <DateTimeField label="Ends" value={end} onChange={setEnd} minimumDate={start} />
+            <Text style={styles.hint}>Times are in your local time zone.</Text>
+            {(error || scheduleError) && <Text style={styles.error}>{error ?? scheduleError}</Text>}
+            <Pressable style={styles.addBtn} onPress={handleAdd} disabled={busy}>
+              <Text style={styles.addBtnText}>{busy ? 'Adding...' : 'Add Time Slot'}</Text>
+            </Pressable>
+          </View>
+        }
         ListEmptyComponent={
           <Text style={styles.empty}>No availability slots defined yet.</Text>
         }
@@ -135,17 +135,15 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   bannerText: { color: '#166534', fontSize: 13, fontWeight: '600', flex: 1 },
-  formWrap: {
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
   formCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
     padding: spacing.md,
     gap: 10,
-    maxWidth: 900,
-    width: '100%',
-    alignSelf: 'center',
+    marginBottom: 4,
+    ...shadows.card,
   },
   title: { fontSize: 16, fontWeight: '700', color: colors.text },
   hint: { fontSize: 12, color: colors.textMuted },
@@ -175,7 +173,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     ...shadows.card,
   },
-  slotInfo: { gap: 4 },
+  slotInfo: { flex: 1, gap: 4, paddingRight: 8 },
   slotTime: { fontSize: 14, fontWeight: '600', color: colors.text },
   slotStatus: { fontSize: 11, fontWeight: '800' },
   open: { color: colors.success },

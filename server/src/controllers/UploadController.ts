@@ -2,7 +2,9 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { NextFunction, Request, Response } from 'express';
+import { env } from '../config/env';
 import { IServiceRequest, Transaction, User } from '../models';
+import { FirebaseService } from '../services/FirebaseService';
 import { NotificationService } from '../services/NotificationService';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from '../utils/errors';
 
@@ -73,6 +75,36 @@ function buildPublicUrl(req: Request, relativePath: string): string {
   return `${req.protocol}://${host}${relativePath}`;
 }
 
+function shouldUseFirebaseStorage(): boolean {
+  if (process.env.FORCE_FIREBASE_STORAGE === 'true') return true;
+  if (env.nodeEnv === 'test') return false;
+  return Boolean(env.firebaseStorageBucket && env.firebaseStorageBucket !== 'skillhood-dev.appspot.com');
+}
+
+async function storeUploadedFile(params: {
+  req: Request;
+  buffer: Buffer;
+  contentType: string;
+  storagePath: string;
+  localDir: string;
+  localRelativeUrl: string;
+  savedName: string;
+}): Promise<string> {
+  const { req, buffer, contentType, storagePath, localDir, localRelativeUrl, savedName } = params;
+  if (shouldUseFirebaseStorage()) {
+    try {
+      return await FirebaseService.uploadFile(buffer, storagePath, contentType);
+    } catch (err) {
+      // If Firebase Storage is temporarily unreachable or unconfigured on a dev machine,
+      // fall back to local disk so demo uploads still succeed.
+      console.warn('[UploadController] Firebase Storage upload failed, falling back to local disk:', err);
+    }
+  }
+  fs.mkdirSync(localDir, { recursive: true });
+  fs.writeFileSync(path.join(localDir, savedName), buffer);
+  return buildPublicUrl(req, localRelativeUrl);
+}
+
 export class UploadController {
   static async uploadAvatar(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
@@ -86,6 +118,7 @@ export class UploadController {
       };
 
       const ext = resolveExtension(filename, mime_type, AVATAR_MIMES, false);
+      const normalizedMime = mime_type.trim().toLowerCase().split(';')[0] || 'image/jpeg';
       const buffer = decodeBase64Payload(data_base64);
       if (buffer.length > MAX_AVATAR_BYTES) {
         throw new BadRequestError('Profile picture must be 3 MB or smaller.');
@@ -94,11 +127,17 @@ export class UploadController {
       const existing = await User.findById(userId).select('avatar_url').lean();
       if (!existing) throw new NotFoundError('User profile not found.');
 
-      fs.mkdirSync(AVATARS_DIR, { recursive: true });
       const savedName = `${userId}_${crypto.randomUUID().slice(0, 8)}.${ext}`;
-      fs.writeFileSync(path.join(AVATARS_DIR, savedName), buffer);
+      const url = await storeUploadedFile({
+        req,
+        buffer,
+        contentType: normalizedMime,
+        storagePath: `avatars/${userId}/${savedName}`,
+        localDir: AVATARS_DIR,
+        localRelativeUrl: `/uploads/avatars/${savedName}`,
+        savedName,
+      });
 
-      const url = buildPublicUrl(req, `/uploads/avatars/${savedName}`);
       const updated = await User.findByIdAndUpdate(
         userId,
         { $set: { avatar_url: url } },
@@ -107,12 +146,16 @@ export class UploadController {
         .select('-failed_login_attempts -lockout_until')
         .lean();
 
-      // Remove the previous local avatar file if this user already uploaded one here.
-      if (existing.avatar_url && existing.avatar_url.includes('/uploads/avatars/')) {
-        const oldName = path.basename(existing.avatar_url.split('?')[0]);
-        const oldPath = path.join(AVATARS_DIR, oldName);
-        if (oldName !== savedName && fs.existsSync(oldPath)) {
-          fs.unlink(oldPath, () => {});
+      // Remove the previous avatar (Firebase Storage or local disk) if this user already uploaded one.
+      if (existing.avatar_url && existing.avatar_url !== url) {
+        if (existing.avatar_url.includes('firebasestorage.googleapis.com')) {
+          void FirebaseService.deleteFileByUrl(existing.avatar_url);
+        } else if (existing.avatar_url.includes('/uploads/avatars/')) {
+          const oldName = path.basename(existing.avatar_url.split('?')[0]);
+          const oldPath = path.join(AVATARS_DIR, oldName);
+          if (oldName !== savedName && fs.existsSync(oldPath)) {
+            fs.unlink(oldPath, () => {});
+          }
         }
       }
 
@@ -152,17 +195,24 @@ export class UploadController {
       };
 
       const ext = resolveExtension(filename, mime_type, DELIVERABLE_MIMES, true);
+      const normalizedMime = mime_type.trim().toLowerCase().split(';')[0] || 'application/octet-stream';
       const buffer = decodeBase64Payload(data_base64);
       if (buffer.length > MAX_DELIVERABLE_BYTES) {
         throw new BadRequestError('Deliverable file must be 8 MB or smaller.');
       }
 
-      fs.mkdirSync(DELIVERABLES_DIR, { recursive: true });
       const base = sanitizeBaseName(filename);
       const savedName = `${base}--${crypto.randomUUID().slice(0, 8)}.${ext}`;
-      fs.writeFileSync(path.join(DELIVERABLES_DIR, savedName), buffer);
+      const url = await storeUploadedFile({
+        req,
+        buffer,
+        contentType: normalizedMime,
+        storagePath: `deliverables/${serviceReq._id.toString()}/${savedName}`,
+        localDir: DELIVERABLES_DIR,
+        localRelativeUrl: `/uploads/deliverables/${savedName}`,
+        savedName,
+      });
 
-      const url = buildPublicUrl(req, `/uploads/deliverables/${savedName}`);
       serviceReq.deliverable_urls = [...serviceReq.deliverable_urls, url];
       await serviceReq.save();
 

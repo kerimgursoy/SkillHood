@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, radius, spacing } from '../theme/theme';
@@ -36,13 +36,12 @@ export const DateTimeField: React.FC<Props> = ({ label, value, onChange, mode = 
   const [viewMonth, setViewMonth] = useState(value.getMonth());
 
   // Start from the current value every time the picker opens.
-  useEffect(() => {
-    if (!open) return;
+  const handleOpen = () => {
     setDraft(value);
     setViewYear(value.getFullYear());
     setViewMonth(value.getMonth());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+    setOpen(true);
+  };
 
   const minDay = minimumDate ? startOfDay(minimumDate) : null;
 
@@ -102,7 +101,7 @@ export const DateTimeField: React.FC<Props> = ({ label, value, onChange, mode = 
       {label ? <Text style={styles.label}>{label}</Text> : null}
       <Pressable
         style={styles.field}
-        onPress={() => setOpen(true)}
+        onPress={handleOpen}
         accessibilityRole="button"
         accessibilityLabel={`${label ?? 'Date'}: ${shown}. Tap to change.`}
       >

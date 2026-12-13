@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { AppState, Platform } from 'react-native';
 import {
   User as FirebaseUser,
   createUserWithEmailAndPassword,
@@ -31,6 +32,7 @@ import {
 } from '../types/models';
 import { MEETING_URL_HELP, normalizeMeetingUrl } from '../utils/meetingUrl';
 import { uriToBase64 } from '../utils/fileUpload';
+import { registerForPushTokenAsync, subscribeToPushEvents } from '../utils/pushNotifications';
 
 export interface ActionResult {
   ok: boolean;
@@ -56,6 +58,7 @@ interface ApiUser {
   wallet?: { available_balance?: number; escrow_balance?: number; lifetime_earned?: number };
   reputation_score?: number;
   reputation_factor?: number;
+  notification_preferences?: { push_enabled?: boolean; email_enabled?: boolean };
   is_active?: boolean;
   created_at?: string;
 }
@@ -74,6 +77,12 @@ const mapApiUser = (u: ApiUser): User => ({
   },
   reputation_score: u.reputation_score ?? 4.0,
   reputation_factor: u.reputation_factor ?? 1.0,
+  notification_preferences: u.notification_preferences
+    ? {
+        push_enabled: u.notification_preferences.push_enabled ?? true,
+        email_enabled: u.notification_preferences.email_enabled ?? true,
+      }
+    : undefined,
   is_active: u.is_active ?? true,
   created_at: u.created_at ?? new Date().toISOString(),
 });
@@ -288,7 +297,7 @@ const mapApiNotification = (n: ApiNotification): AppNotification => ({
   created_at: new Date(n.created_at).toISOString(),
 });
 
-const NOTIFICATION_POLL_MS = 45_000;
+const LIVE_SYNC_POLL_MS = 4_000;
 
 const WRONG_PASSWORD_CODES = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'];
 
@@ -395,6 +404,7 @@ interface AppContextValue {
   /** Reload my own upcoming slots (booked + open) from the backend */
   refreshSchedule: () => Promise<void>;
   updateProfile: (username: string, bio: string) => Promise<ActionResult>;
+  updateNotificationPreferences: (pushEnabled: boolean) => Promise<ActionResult>;
   uploadAvatar: (uri: string, filename: string, mimeType: string) => Promise<ActionResult>;
   removeAvatar: () => Promise<ActionResult>;
   /** Full archive straight from the backend (GDPR Art. 20 / KVKK) */
@@ -443,16 +453,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [notificationsError, setNotificationsError] = useState<string | null>(null);
   const notificationsRequestSeq = useRef(0);
+  const knownNotificationIdsRef = useRef<Set<string> | null>(null);
+  const registeredPushTokenRef = useRef<string | null>(null);
 
   const currentUser = users.find((u) => u._id === currentUserId) ?? null;
 
   const [authLoading, setAuthLoading] = useState(true);
   // true while login()/register() run, so the listener below doesn't race with them
   const authBusy = useRef(false);
+  const activeFirebaseUidRef = useRef<string | null>(null);
 
   // Put the real backend user into the local users list; the other screens still read from it.
   const applyBackendUser = (apiUser: ApiUser) => {
     const mapped = mapApiUser(apiUser);
+    activeFirebaseUidRef.current = mapped.firebase_uid;
     setUsers((prev) => [
       ...prev.filter(
         (u) => u._id !== mapped._id && u.email.toLowerCase() !== mapped.email.toLowerCase()
@@ -462,12 +476,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentUserId(mapped._id);
   };
 
+  const clearUserData = () => {
+    activeFirebaseUidRef.current = null;
+    knownNotificationIdsRef.current = null;
+    setUsers([]);
+    setListings([]);
+    setListingValuations({});
+    setLiveSessions([]);
+    setServiceRequests([]);
+    setSlots([]);
+    setTransactions([]);
+    setRatings([]);
+    setNotifications([]);
+    notificationsRequestSeq.current++; // drop any reload still in flight for the previous user
+    setNotificationsError(null);
+    setMarketplaceError(null);
+    setWalletError(null);
+    setScheduleError(null);
+    setExchangesError(null);
+  };
+
   // On app start, Firebase tells us if a user is still logged in from last time.
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (authBusy.current) return;
       if (!fbUser) {
         setCurrentUserId(null);
+        clearUserData();
+        setAuthLoading(false);
+        return;
+      }
+      // If login()/register() already established this exact user's session, avoid a redundant round-trip.
+      if (activeFirebaseUidRef.current === fbUser.uid) {
         setAuthLoading(false);
         return;
       }
@@ -478,12 +518,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // Token no longer valid, or no profile in MongoDB -> start logged out
         await signOut(auth).catch(() => {});
         setCurrentUserId(null);
+        clearUserData();
       } finally {
         setAuthLoading(false);
       }
     });
     return unsubscribe;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const refreshMarketplace = async (): Promise<void> => {
@@ -554,10 +594,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const refreshWallet = async (): Promise<void> => {
+  const refreshWallet = async (silent = false): Promise<void> => {
     if (!currentUserId) return;
     const seq = ++walletRequestSeq.current;
-    setWalletLoading(true);
+    if (!silent) setWalletLoading(true);
     setWalletError(null);
     try {
       const [walletData, txData] = await Promise.all([
@@ -596,11 +636,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       setTransactions(txData.transactions.map(mapApiTransaction));
     } catch (err) {
-      if (seq === walletRequestSeq.current) {
+      if (seq === walletRequestSeq.current && !silent) {
         setWalletError(err instanceof Error ? err.message : 'Could not load wallet.');
       }
     } finally {
-      if (seq === walletRequestSeq.current) setWalletLoading(false);
+      if (seq === walletRequestSeq.current && !silent) setWalletLoading(false);
     }
   };
 
@@ -624,10 +664,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const refreshExchanges = async (): Promise<void> => {
+  const refreshExchanges = async (silent = false): Promise<void> => {
     if (!currentUserId) return;
     const seq = ++exchangesRequestSeq.current;
-    setExchangesLoading(true);
+    if (!silent) setExchangesLoading(true);
     setExchangesError(null);
     try {
       const [liveData, serviceData, givenData] = await Promise.all([
@@ -661,73 +701,146 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }))
       );
     } catch (err) {
-      if (seq === exchangesRequestSeq.current) {
+      if (seq === exchangesRequestSeq.current && !silent) {
         setExchangesError(err instanceof Error ? err.message : 'Could not load your exchanges.');
       }
     } finally {
-      if (seq === exchangesRequestSeq.current) setExchangesLoading(false);
+      if (seq === exchangesRequestSeq.current && !silent) setExchangesLoading(false);
     }
   };
 
-  const refreshNotifications = async (): Promise<void> => {
+  const refreshMe = async (): Promise<void> => {
+    if (!currentUserId) return;
+    try {
+      const data = await apiRequest<{ user: ApiUser }>('/users/me');
+      const fresh = mapApiUser(data.user);
+      setUsers((prev) => prev.map((u) => (u._id === fresh._id ? { ...u, ...fresh } : u)));
+    } catch {
+      // Not critical: the old values stay on screen.
+    }
+  };
+
+  const refreshNotifications = async (silent = false): Promise<void> => {
     if (!currentUserId) return;
     const seq = ++notificationsRequestSeq.current;
-    setNotificationsLoading(true);
+    if (!silent) setNotificationsLoading(true);
     try {
       const data = await apiRequest<{ notifications: ApiNotification[] }>('/users/notifications');
       if (seq !== notificationsRequestSeq.current) return;
-      setNotifications(data.notifications.map(mapApiNotification));
+      const mapped = data.notifications.map(mapApiNotification);
+      const nextIds = new Set(mapped.map((n) => n._id));
+      const prevIds = knownNotificationIdsRef.current;
+      knownNotificationIdsRef.current = nextIds;
+
+      setNotifications(mapped);
       setNotificationsError(null);
+
+      // When the other participant triggers an event (booking, confirmation, payment,
+      // cancel, dispute, meeting link), immediately refresh wallet, exchanges, and profile.
+      if (prevIds !== null && mapped.some((n) => !prevIds.has(n._id))) {
+        void refreshWallet(true);
+        void refreshExchanges(true);
+        void refreshMe();
+      }
     } catch (err) {
-      if (seq === notificationsRequestSeq.current) {
+      if (seq === notificationsRequestSeq.current && !silent) {
         setNotificationsError(err instanceof Error ? err.message : 'Could not load notifications.');
       }
     } finally {
-      if (seq === notificationsRequestSeq.current) setNotificationsLoading(false);
+      if (seq === notificationsRequestSeq.current && !silent) setNotificationsLoading(false);
     }
   };
 
-  // Signed out (logout, account deletion, expired session): forget the previous user's data,
-  // so the next person on this device never sees it, not even for a moment.
-  useEffect(() => {
-    if (currentUserId) return;
-    setUsers([]);
-    setListings([]);
-    setListingValuations({});
-    setLiveSessions([]);
-    setServiceRequests([]);
-    setSlots([]);
-    setTransactions([]);
-    setRatings([]);
-    setNotifications([]);
-    notificationsRequestSeq.current++; // drop any reload still in flight for the previous user
-    setNotificationsError(null);
-    setMarketplaceError(null);
-    setWalletError(null);
-    setScheduleError(null);
-    setExchangesError(null);
-  }, [currentUserId]);
-
   // Load real listings, wallet, schedule and exchanges as soon as someone is signed in.
   useEffect(() => {
-    if (currentUserId) {
-      refreshMarketplace();
-      refreshWallet();
-      refreshSchedule();
-      refreshExchanges();
-      refreshNotifications();
-    }
+    if (!currentUserId) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      void refreshMarketplace();
+      void refreshWallet();
+      void refreshSchedule();
+      void refreshExchanges();
+      void refreshNotifications();
+    });
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUserId]);
 
-  // The backend has no push channel to the app yet, so check for new notifications every
-  // 45 seconds while signed in. This keeps the bell badge fresh.
+  // Keep wallet credits, exchanges, and notifications fresh automatically without manual refresh.
   useEffect(() => {
     if (!currentUserId) return;
-    const timer = setInterval(() => {
-      refreshNotifications();
-    }, NOTIFICATION_POLL_MS);
-    return () => clearInterval(timer);
+    const syncAllSilent = () => {
+      void refreshNotifications(true);
+      void refreshWallet(true);
+      void refreshExchanges(true);
+    };
+
+    const timer = setInterval(syncAllSilent, LIVE_SYNC_POLL_MS);
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const onFocus = () => syncAllSilent();
+      const onVisibility = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          syncAllSilent();
+        }
+      };
+      window.addEventListener('focus', onFocus);
+      document.addEventListener('visibilitychange', onVisibility);
+      return () => {
+        clearInterval(timer);
+        window.removeEventListener('focus', onFocus);
+        document.removeEventListener('visibilitychange', onVisibility);
+      };
+    }
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') syncAllSilent();
+    });
+    return () => {
+      clearInterval(timer);
+      appStateSub.remove();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUserId]);
+
+  // Register this device's push token (FCM on Android) with the backend whenever signed in,
+  // and immediately refresh notifications/exchanges when a foreground push arrives.
+  useEffect(() => {
+    if (!currentUserId) return;
+    let cancelled = false;
+
+    const syncDeviceToken = async () => {
+      const token = await registerForPushTokenAsync();
+      if (cancelled || !token) return;
+      if (registeredPushTokenRef.current === token) return;
+      try {
+        await apiRequest('/users/me', {
+          method: 'PUT',
+          body: { fcm_token: token },
+        });
+        if (!cancelled) registeredPushTokenRef.current = token;
+      } catch {
+        // Non-critical: in-app notifications still work via polling.
+      }
+    };
+
+    void syncDeviceToken();
+
+    const unsubscribe = subscribeToPushEvents({
+      onReceived: () => {
+        void refreshNotifications(true);
+        void refreshWallet(true);
+        void refreshExchanges(true);
+      },
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUserId]);
 
@@ -740,8 +853,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     authBusy.current = true;
     try {
       // Step 1: Firebase checks the password and gives this device a signed ID token.
+      let freshToken: string;
       try {
-        await signInWithEmailAndPassword(auth, cleanEmail, password);
+        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        freshToken = await cred.user.getIdToken(true);
       } catch (err) {
         const code = (err as { code?: string })?.code ?? '';
         if (WRONG_PASSWORD_CODES.includes(code)) {
@@ -763,8 +878,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       // Step 2: the backend verifies that token and loads the SkillHood profile from MongoDB.
       try {
-        const data = await apiRequest<{ user: ApiUser }>('/auth/login', { method: 'POST', body: {} });
+        const data = await apiRequest<{ user: ApiUser }>('/auth/login', {
+          method: 'POST',
+          body: {},
+          tokenOverride: freshToken,
+        });
         applyBackendUser(data.user);
+        setAuthLoading(false);
         return { ok: true };
       } catch (err) {
         await signOut(auth).catch(() => {});
@@ -792,13 +912,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Step 1: create the login in Firebase. Firebase stores the password; our backend never sees it.
       const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
       created = cred.user;
+      const registerToken = await cred.user.getIdToken(true);
 
       // Step 2: create the matching SkillHood profile (100 starter credits) in MongoDB.
-      const data = await apiRequest<{ user: ApiUser }>('/auth/register', {
+      const regData = await apiRequest<{ user: ApiUser }>('/auth/register', {
         method: 'POST',
         body: { username: cleanUser, email: cleanEmail },
+        tokenOverride: registerToken,
       });
-      applyBackendUser(data.user);
+
+      // Step 3: automatically complete the authenticated login session with a fresh ID token
+      // so the user lands directly in the app without needing to log out and sign in again.
+      let sessionUser = regData.user;
+      try {
+        const loginToken = await cred.user.getIdToken(true);
+        const loginData = await apiRequest<{ user: ApiUser }>('/auth/login', {
+          method: 'POST',
+          body: {},
+          tokenOverride: loginToken,
+        });
+        sessionUser = loginData.user;
+      } catch {
+        // Profile was already created; continue with the registered user profile.
+      }
+
+      applyBackendUser(sessionUser);
+      setAuthLoading(false);
       return { ok: true };
     } catch (err) {
       // If step 2 failed, undo step 1 so the same email can try registering again.
@@ -812,6 +951,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const logout = async (): Promise<void> => {
+    const tokenToRemove = registeredPushTokenRef.current;
+    registeredPushTokenRef.current = null;
+    if (tokenToRemove) {
+      try {
+        await apiRequest('/users/me', {
+          method: 'PUT',
+          body: { remove_fcm_token: tokenToRemove },
+        });
+      } catch {
+        // Best-effort token removal before signing out.
+      }
+    }
     try {
       await apiRequest('/auth/logout', { method: 'POST', body: {} });
     } catch {
@@ -819,6 +970,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     await signOut(auth).catch(() => {});
     setCurrentUserId(null);
+    clearUserData();
   };
 
   const getListingValuation = (listing: SkillListing): ValuationBreakdown => {
@@ -1179,7 +1331,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const data = await apiRequest<{
         total_ratings: number;
         distribution: Record<1 | 2 | 3 | 4 | 5, number>;
-        reviews: Array<{
+        reviews: {
           _id: string;
           score: number;
           tags?: string[];
@@ -1187,7 +1339,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           exchange_type: ExchangeType;
           created_at: string;
           rater?: { _id: string; username?: string; avatar_url?: string } | null;
-        }>;
+        }[];
       }>(`/ratings/user/${userId}`, { withAuth: false });
 
       const reviews: PublicReview[] = (data.reviews ?? []).map((r) => ({
@@ -1216,17 +1368,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
     } catch (err) {
       return { ok: false, error: authErrorMessage(err) };
-    }
-  };
-
-  const refreshMe = async (): Promise<void> => {
-    if (!currentUserId) return;
-    try {
-      const data = await apiRequest<{ user: ApiUser }>('/users/me');
-      const fresh = mapApiUser(data.user);
-      setUsers((prev) => prev.map((u) => (u._id === fresh._id ? { ...u, ...fresh } : u)));
-    } catch {
-      // Not critical: the old values stay on screen.
     }
   };
 
@@ -1331,6 +1472,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const updateNotificationPreferences = async (pushEnabled: boolean): Promise<ActionResult> => {
+    if (!currentUser) return { ok: false, error: 'You must be signed in.' };
+    try {
+      const body: Record<string, unknown> = {
+        notification_preferences: { push_enabled: pushEnabled },
+      };
+      if (pushEnabled) {
+        const token = await registerForPushTokenAsync();
+        if (token) {
+          body.fcm_token = token;
+          registeredPushTokenRef.current = token;
+        }
+      }
+      const data = await apiRequest<{ user: ApiUser }>('/users/me', {
+        method: 'PUT',
+        body,
+      });
+      const fresh = mapApiUser(data.user);
+      setUsers((prev) => prev.map((u) => (u._id === fresh._id ? { ...u, ...fresh } : u)));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: authErrorMessage(err) };
+    }
+  };
+
   const uploadAvatar = async (
     uri: string,
     filename: string,
@@ -1403,6 +1569,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     await signOut(auth).catch(() => {});
     setCurrentUserId(null);
+    clearUserData();
     return { ok: true };
   };
 
@@ -1416,13 +1583,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshMarketplace,
         walletLoading,
         walletError,
-        refreshWallet,
+        refreshWallet: () => refreshWallet(false),
         scheduleLoading,
         scheduleError,
         refreshSchedule,
         exchangesLoading,
         exchangesError,
-        refreshExchanges,
+        refreshExchanges: () => refreshExchanges(false),
         users,
         categories,
         listings,
@@ -1455,6 +1622,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addAvailabilitySlot,
         deleteAvailabilitySlot,
         updateProfile,
+        updateNotificationPreferences,
         uploadAvatar,
         removeAvatar,
         exportUserData,
@@ -1463,7 +1631,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         unreadCount: notifications.filter((n) => !n.is_read).length,
         notificationsLoading,
         notificationsError,
-        refreshNotifications,
+        refreshNotifications: () => refreshNotifications(false),
         markNotificationRead,
         markAllNotificationsRead,
       }}

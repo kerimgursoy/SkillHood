@@ -4,6 +4,7 @@ import path from 'path';
 import { createApp } from '../../src/app';
 import { ServiceRequest, SkillCategory, SkillListing } from '../../src/models';
 import { AVATARS_DIR, DELIVERABLES_DIR } from '../../src/controllers/UploadController';
+import { FirebaseService } from '../../src/services/FirebaseService';
 import { clearTestDb, mockFirebaseService, setupTestDb, teardownTestDb } from './setup';
 
 const app = createApp();
@@ -150,5 +151,43 @@ describe('Integration: Avatar & Deliverable File Uploads', () => {
 
     const saved = await ServiceRequest.findById(serviceId).lean();
     expect(saved?.deliverable_urls).toContain(up.body.url);
+  });
+
+  test('Uses Firebase Storage when enabled and removes previous cloud avatar on replace', async () => {
+    process.env.FORCE_FIREBASE_STORAGE = 'true';
+    try {
+      const uploadSpy = jest
+        .spyOn(FirebaseService, 'uploadFile')
+        .mockResolvedValueOnce(
+          'https://firebasestorage.googleapis.com/v0/b/skillhood-test.firebasestorage.app/o/avatars%2Fu1%2Ffirst.png?alt=media&token=tok1'
+        )
+        .mockResolvedValueOnce(
+          'https://firebasestorage.googleapis.com/v0/b/skillhood-test.firebasestorage.app/o/avatars%2Fu1%2Fsecond.png?alt=media&token=tok2'
+        );
+      const deleteSpy = jest.spyOn(FirebaseService, 'deleteFileByUrl').mockResolvedValue(undefined);
+
+      await request(app)
+        .post('/api/auth/register')
+        .set('Authorization', 'Bearer token-alice')
+        .send({ username: 'alice_cloud', email: 'alice_cloud@skillhood.app' });
+
+      const first = await request(app)
+        .post('/api/uploads/avatar')
+        .set('Authorization', 'Bearer token-alice')
+        .send({ filename: 'a.png', mime_type: 'image/png', data_base64: TINY_PNG_BASE64 });
+      expect(first.status).toBe(200);
+      expect(first.body.avatar_url).toContain('firebasestorage.googleapis.com');
+      expect(uploadSpy).toHaveBeenCalledTimes(1);
+
+      const second = await request(app)
+        .post('/api/uploads/avatar')
+        .set('Authorization', 'Bearer token-alice')
+        .send({ filename: 'b.png', mime_type: 'image/png', data_base64: TINY_PNG_BASE64 });
+      expect(second.status).toBe(200);
+      expect(second.body.avatar_url).toContain('second.png');
+      expect(deleteSpy).toHaveBeenCalledWith(first.body.avatar_url);
+    } finally {
+      delete process.env.FORCE_FIREBASE_STORAGE;
+    }
   });
 });

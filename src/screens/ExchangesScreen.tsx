@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ParamListBase, RouteProp, useFocusEffect, useRoute } from '@react-navigation/native';
 import {
+  KeyboardAvoidingView,
   Linking,
+  Platform,
   Pressable,
   RefreshControl,
   SectionList,
@@ -17,7 +19,7 @@ import { RatingModal, RatingTarget } from '../components/RatingModal';
 import { LiveSession, ServiceRequest, ServiceStatus } from '../types/models';
 import { colors, radius, shadows, spacing } from '../theme/theme';
 import { formatDate, formatDateTimeWithZone } from '../utils/datetime';
-import { friendlyDeliverableLabel, isUploadedDeliverableUrl } from '../utils/fileUpload';
+import { friendlyDeliverableLabel, isUploadedDeliverableUrl, resolveUploadUrl } from '../utils/fileUpload';
 import { MEETING_URL_HELP, meetingProviderName } from '../utils/meetingUrl';
 
 type TabMode = 'LIVE' | 'SERVICE';
@@ -42,18 +44,29 @@ export const ExchangesScreen: React.FC = () => {
     exchangesLoading,
     exchangesError,
     refreshExchanges,
+    refreshWallet,
   } = useApp();
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
 
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
   // Reload every time the tab is opened: the other person may have confirmed meanwhile.
   useFocusEffect(
     useCallback(() => {
+      setNowMs(Date.now());
       refreshExchanges();
+      refreshWallet();
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
   );
+
+  // Tick every 15s so "Confirm Completion" appears automatically when a session starts.
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => clearInterval(id);
+  }, []);
 
   const runAction = async (id: string, action: () => Promise<{ ok: boolean; error?: string }>, okMsg: string) => {
     if (busyId) return;
@@ -65,13 +78,15 @@ export const ExchangesScreen: React.FC = () => {
     else setError(res.error ?? 'Something went wrong.');
   };
 
-  const [tab, setTab] = useState<TabMode>('LIVE');
-  // A notification can open this screen on a specific tab (Live or Service).
   const route = useRoute<RouteProp<ParamListBase, 'Exchanges'>>();
-  useEffect(() => {
-    const wanted = (route.params as { tab?: TabMode } | undefined)?.tab;
-    if (wanted === 'LIVE' || wanted === 'SERVICE') setTab(wanted);
-  }, [route.params]);
+  const routeTab = (route.params as { tab?: TabMode } | undefined)?.tab;
+  const [tab, setTab] = useState<TabMode>(routeTab === 'SERVICE' ? 'SERVICE' : 'LIVE');
+  const [syncedRouteTab, setSyncedRouteTab] = useState<TabMode | undefined>(routeTab);
+  // A notification can open this screen on a specific tab (Live or Service).
+  if (routeTab && routeTab !== syncedRouteTab) {
+    setSyncedRouteTab(routeTab);
+    setTab(routeTab);
+  }
   const [linkEditId, setLinkEditId] = useState<string | null>(null);
   const [linkInput, setLinkInput] = useState('');
   const [deliverableUrl, setDeliverableUrl] = useState('');
@@ -104,7 +119,7 @@ export const ExchangesScreen: React.FC = () => {
     const iConfirmed = isTeacher ? item.is_confirmed_by_teacher : item.is_confirmed_by_learner;
     const busy = busyId === item._id;
     // Same rules as the server: confirm only after the start time, cancel only before it.
-    const started = Date.parse(item.scheduled_start) <= Date.now();
+    const started = Date.parse(item.scheduled_start) <= nowMs;
 
     return (
       <View style={styles.card}>
@@ -140,7 +155,7 @@ export const ExchangesScreen: React.FC = () => {
             ) : (
               <View style={styles.meetingHeader}>
                 <Ionicons name="videocam-off-outline" size={18} color={colors.textMuted} />
-                <Text style={styles.meta}>
+                <Text style={[styles.meta, styles.flexText]}>
                   {isTeacher
                     ? 'Add a Google Meet or Zoom link so your learner can join.'
                     : `Waiting for @${getUserName(item.teacher_id)} to add the meeting link.`}
@@ -394,8 +409,9 @@ export const ExchangesScreen: React.FC = () => {
         {item.deliverable_notes && <Text style={styles.note}>Notes: {item.deliverable_notes}</Text>}
         {item.deliverable_urls.map((url) => {
           const isFile = isUploadedDeliverableUrl(url);
+          const resolved = resolveUploadUrl(url) ?? url;
           return (
-            <Pressable key={url} style={styles.deliverableChip} onPress={() => openLink(url)}>
+            <Pressable key={url} style={styles.deliverableChip} onPress={() => openLink(resolved)}>
               <Ionicons
                 name={isFile ? 'document-attach-outline' : 'link-outline'}
                 size={15}
@@ -557,8 +573,46 @@ export const ExchangesScreen: React.FC = () => {
     );
   };
 
+  const liveSections = useMemo(() => {
+    const parseTime = (iso?: string) => {
+      const ms = iso ? Date.parse(iso) : Number.NaN;
+      return Number.isNaN(ms) ? Number.POSITIVE_INFINITY : ms;
+    };
+    const active = liveSessions
+      .filter((l) => l.status === 'SCHEDULED')
+      .sort((a, b) => parseTime(a.scheduled_start) - parseTime(b.scheduled_start));
+    const closed = liveSessions
+      .filter((l) => l.status !== 'SCHEDULED')
+      .sort((a, b) => parseTime(b.scheduled_start) - parseTime(a.scheduled_start));
+    return toSections(active, closed);
+  }, [liveSessions]);
+
+  const serviceSections = useMemo(() => {
+    const settledIds = new Set(
+      transactions.filter((t) => t.status === 'COMPLETED').map((t) => t.reference_exchange_id)
+    );
+    const parseDeadlineAsc = (iso?: string) => {
+      const ms = iso ? Date.parse(iso) : Number.NaN;
+      return Number.isNaN(ms) ? Number.POSITIVE_INFINITY : ms;
+    };
+    const parseDeadlineDesc = (iso?: string) => {
+      const ms = iso ? Date.parse(iso) : Number.NaN;
+      return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
+    };
+    const active = serviceRequests
+      .filter((r) => !settledIds.has(r._id) && r.status !== 'DISPUTED' && r.status !== 'CANCELLED')
+      .sort((a, b) => parseDeadlineAsc(a.deadline) - parseDeadlineAsc(b.deadline));
+    const closed = serviceRequests
+      .filter((r) => settledIds.has(r._id) || r.status === 'DISPUTED' || r.status === 'CANCELLED')
+      .sort((a, b) => parseDeadlineDesc(b.deadline) - parseDeadlineDesc(a.deadline));
+    return toSections(active, closed);
+  }, [serviceRequests, transactions]);
+
   return (
-    <View style={styles.container}>
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
       {banner && (
         <View style={styles.banner}>
           <Ionicons name="checkmark-circle" size={18} color={colors.success} />
@@ -594,32 +648,24 @@ export const ExchangesScreen: React.FC = () => {
 
       {tab === 'LIVE' ? (
         <SectionList
-          sections={toSections(
-            liveSessions.filter((l) => l.status === 'SCHEDULED'),
-            liveSessions.filter((l) => l.status !== 'SCHEDULED')
-          )}
+          sections={liveSections}
           keyExtractor={(item) => item._id}
           renderItem={renderLiveItem}
           renderSectionHeader={renderSectionHeader}
           stickySectionHeadersEnabled={false}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.list}
           refreshControl={<RefreshControl refreshing={exchangesLoading} onRefresh={refreshExchanges} />}
           ListEmptyComponent={<Text style={styles.empty}>No live sessions yet.</Text>}
         />
       ) : (
         <SectionList
-          sections={toSections(
-            serviceRequests.filter(
-              (r) => !isSettled(r._id) && r.status !== 'DISPUTED' && r.status !== 'CANCELLED'
-            ),
-            serviceRequests.filter(
-              (r) => isSettled(r._id) || r.status === 'DISPUTED' || r.status === 'CANCELLED'
-            )
-          )}
+          sections={serviceSections}
           keyExtractor={(item) => item._id}
           renderItem={renderServiceItem}
           renderSectionHeader={renderSectionHeader}
           stickySectionHeadersEnabled={false}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.list}
           refreshControl={<RefreshControl refreshing={exchangesLoading} onRefresh={refreshExchanges} />}
           ListEmptyComponent={<Text style={styles.empty}>No service requests yet.</Text>}
@@ -631,7 +677,7 @@ export const ExchangesScreen: React.FC = () => {
         onClose={() => setRatingTarget(null)}
         onSuccess={showToast}
       />
-    </View>
+    </KeyboardAvoidingView>
   );
 };
 
@@ -735,6 +781,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   meetingHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
+  flexText: { flex: 1 },
   meetingTitle: { fontSize: 13, fontWeight: '700', color: colors.text },
   meetingUrl: { fontSize: 11, color: colors.textMuted },
   joinBtn: {

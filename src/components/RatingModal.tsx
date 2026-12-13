@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useState } from 'react';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { ExchangeType } from '../types/models';
@@ -19,20 +19,16 @@ interface Props {
   onSuccess: (message: string) => void;
 }
 
-export const RatingModal: React.FC<Props> = ({ target, onClose, onSuccess }) => {
+const RatingForm: React.FC<{
+  target: RatingTarget;
+  onClose: () => void;
+  onSuccess: (message: string) => void;
+}> = ({ target, onClose, onSuccess }) => {
   const { submitRating } = useApp();
   const [score, setScore] = useState(5);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    setScore(5);
-    setFeedback('');
-    setError(null);
-  }, [target]);
-
-  if (!target) return null;
 
   const handleSubmit = async () => {
     if (submitting) return;
@@ -55,46 +51,57 @@ export const RatingModal: React.FC<Props> = ({ target, onClose, onSuccess }) => 
   };
 
   return (
-    <Modal visible={!!target} animationType="fade" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.card}>
-          <Text style={styles.title}>Rate Peer Exchange</Text>
-          <Text style={styles.subtitle}>
-            @{target.rateeName} • {target.title}
-          </Text>
+    <View style={styles.card}>
+      <Text style={styles.title}>Rate Peer Exchange</Text>
+      <Text style={styles.subtitle}>
+        @{target.rateeName} • {target.title}
+      </Text>
 
-          <View style={styles.starsRow}>
-            {[1, 2, 3, 4, 5].map((num) => (
-              <Pressable key={num} onPress={() => setScore(num)} style={styles.starBtn}>
-                <Ionicons
-                  name={num <= score ? 'star' : 'star-outline'}
-                  size={30}
-                  color={num <= score ? colors.warning : colors.border}
-                />
-              </Pressable>
-            ))}
-          </View>
-
-          <TextInput
-            style={[styles.input, styles.multiline]}
-            multiline
-            placeholder="Optional feedback on session quality or delivery..."
-            value={feedback}
-            onChangeText={setFeedback}
-          />
-
-          {error && <Text style={styles.error}>{error}</Text>}
-
-          <View style={styles.actions}>
-            <Pressable style={styles.cancelBtn} onPress={onClose}>
-              <Text style={styles.cancelText}>Later</Text>
-            </Pressable>
-            <Pressable style={styles.submitBtn} onPress={handleSubmit} disabled={submitting}>
-              <Text style={styles.submitText}>{submitting ? 'Submitting...' : 'Submit Rating'}</Text>
-            </Pressable>
-          </View>
-        </View>
+      <View style={styles.starsRow}>
+        {[1, 2, 3, 4, 5].map((num) => (
+          <Pressable key={num} onPress={() => setScore(num)} style={styles.starBtn}>
+            <Ionicons
+              name={num <= score ? 'star' : 'star-outline'}
+              size={30}
+              color={num <= score ? colors.warning : colors.border}
+            />
+          </Pressable>
+        ))}
       </View>
+
+      <TextInput
+        style={[styles.input, styles.multiline]}
+        multiline
+        placeholder="Optional feedback on session quality or delivery..."
+        value={feedback}
+        onChangeText={setFeedback}
+      />
+
+      {error && <Text style={styles.error}>{error}</Text>}
+
+      <View style={styles.actions}>
+        <Pressable style={styles.cancelBtn} onPress={onClose}>
+          <Text style={styles.cancelText}>Later</Text>
+        </Pressable>
+        <Pressable style={styles.submitBtn} onPress={handleSubmit} disabled={submitting}>
+          <Text style={styles.submitText}>{submitting ? 'Submitting...' : 'Submit Rating'}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+};
+
+export const RatingModal: React.FC<Props> = ({ target, onClose, onSuccess }) => {
+  if (!target) return null;
+
+  return (
+    <Modal visible={!!target} animationType="fade" transparent onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.backdrop}
+      >
+        <RatingForm key={target.exchangeId} target={target} onClose={onClose} onSuccess={onSuccess} />
+      </KeyboardAvoidingView>
     </Modal>
   );
 };

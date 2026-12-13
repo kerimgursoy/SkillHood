@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -10,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { colors, radius, shadows, spacing } from '../theme/theme';
@@ -22,6 +23,8 @@ export const AuthScreen: React.FC = () => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const emailRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const passwordRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const handleSubmit = async () => {
     if (submitting) return;
@@ -37,10 +40,11 @@ export const AuthScreen: React.FC = () => {
   };
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={styles.container}
-    >
+    <SafeAreaView edges={['top', 'bottom']} style={styles.container}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.container}
+      >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <View style={styles.hero}>
           <View style={styles.brandBadge}>
@@ -96,6 +100,14 @@ export const AuthScreen: React.FC = () => {
                 placeholder="Username"
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
+                returnKeyType="next"
+                onSubmitEditing={() => {
+                  if (email.trim() && password) {
+                    void handleSubmit();
+                  } else {
+                    emailRef.current?.focus();
+                  }
+                }}
                 value={username}
                 onChangeText={setUsername}
               />
@@ -105,11 +117,20 @@ export const AuthScreen: React.FC = () => {
           <View style={styles.inputRow}>
             <Ionicons name="mail-outline" size={18} color={colors.textMuted} />
             <TextInput
+              ref={emailRef}
               style={styles.input}
               placeholder="Email address"
               placeholderTextColor={colors.textMuted}
               autoCapitalize="none"
               keyboardType="email-address"
+              returnKeyType="next"
+              onSubmitEditing={() => {
+                if (password && (!isRegister || username.trim())) {
+                  void handleSubmit();
+                } else {
+                  passwordRef.current?.focus();
+                }
+              }}
               value={email}
               onChangeText={setEmail}
             />
@@ -118,10 +139,15 @@ export const AuthScreen: React.FC = () => {
           <View style={styles.inputRow}>
             <Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} />
             <TextInput
+              ref={passwordRef}
               style={styles.input}
               placeholder="Password"
               placeholderTextColor={colors.textMuted}
               secureTextEntry
+              returnKeyType="go"
+              onSubmitEditing={() => {
+                void handleSubmit();
+              }}
               value={password}
               onChangeText={setPassword}
             />
@@ -147,7 +173,8 @@ export const AuthScreen: React.FC = () => {
           </Pressable>
         </View>
       </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 };
 

@@ -20,6 +20,10 @@ export interface User {
   wallet: Wallet;
   reputation_score: number;
   reputation_factor: number;
+  notification_preferences?: {
+    push_enabled: boolean;
+    email_enabled: boolean;
+  };
   is_active: boolean;
   created_at: string;
 }

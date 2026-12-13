@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { slotDurationMinutes, useApp } from '../context/AppContext';
 import { calculateCreditValuation, getTierMultiplier } from '../engine/creditReputation';
@@ -45,11 +48,11 @@ interface DetailModalProps {
   onSuccess: (message: string) => void;
 }
 
-export const ListingDetailModal: React.FC<DetailModalProps> = ({
-  listing,
-  onClose,
-  onSuccess,
-}) => {
+const ListingDetailContent: React.FC<{
+  listing: SkillListing;
+  onClose: () => void;
+  onSuccess: (message: string) => void;
+}> = ({ listing, onClose, onSuccess }) => {
   const {
     currentUser,
     users,
@@ -63,35 +66,26 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
     getPriceEstimate,
   } = useApp();
 
+  const insets = useSafeAreaInsets();
   const [selectedSlotId, setSelectedSlotId] = useState<string>('');
   const [taskNotes, setTaskNotes] = useState('');
   const [deadline, setDeadline] = useState(defaultDeadline);
   const [error, setError] = useState<string | null>(null);
-  const [slotsLoading, setSlotsLoading] = useState(false);
+  const [slotsLoading, setSlotsLoading] = useState(
+    () => listing.exchange_type === 'LIVE' && listing.user_id !== currentUser?._id
+  );
   const [reviewsData, setReviewsData] = useState<ProviderReviewsData | null>(null);
-  const [reviewsLoading, setReviewsLoading] = useState(false);
+  const [reviewsLoading, setReviewsLoading] = useState(true);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [showAllReviews, setShowAllReviews] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [estimate, setEstimate] = useState<ValuationBreakdown | null>(null);
+  const [estimate, setEstimate] = useState<{ slotId: string; breakdown: ValuationBreakdown } | null>(null);
   // One key per time the modal opens: a double tap or retry re-sends the SAME key, so the
   // server returns the first booking instead of creating (and charging for) a second one.
-  const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
+  const [idempotencyKey] = useState(newIdempotencyKey);
 
   useEffect(() => {
-    setError(null);
-    setTaskNotes('');
-    setSelectedSlotId('');
-    setEstimate(null);
-    setDeadline(defaultDeadline());
-    setIdempotencyKey(newIdempotencyKey());
-    setReviewsData(null);
-    setReviewsError(null);
-    setShowAllReviews(false);
-    if (!listing) return;
-
     let cancelled = false;
-    setReviewsLoading(true);
     fetchProviderReviews(listing.user_id).then((res) => {
       if (cancelled) return;
       setReviewsLoading(false);
@@ -100,7 +94,6 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
     });
 
     if (listing.exchange_type === 'LIVE' && listing.user_id !== currentUser?._id) {
-      setSlotsLoading(true);
       fetchProviderSlots(listing.user_id).then((res) => {
         if (cancelled) return;
         setSlotsLoading(false);
@@ -111,31 +104,27 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listing]);
+  }, [listing._id]);
 
   // Selected slot length decides the price, so ask the server for the exact amount.
   useEffect(() => {
-    if (!listing || !selectedSlotId) {
-      setEstimate(null);
-      return;
-    }
+    if (!selectedSlotId) return;
     const slot = slots.find((s) => s._id === selectedSlotId);
     if (!slot) return;
     let cancelled = false;
     getPriceEstimate(listing._id, slotDurationMinutes(slot)).then((b) => {
-      if (!cancelled) setEstimate(b);
+      if (!cancelled && b) setEstimate({ slotId: selectedSlotId, breakdown: b });
     });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listing, selectedSlotId]);
-
-  if (!listing) return null;
+  }, [listing._id, selectedSlotId]);
 
   const provider = users.find((u) => u._id === listing.user_id);
   const category = categories.find((c) => c._id === listing.category_id);
-  const breakdown = estimate ?? getListingValuation(listing);
+  const activeEstimate = estimate?.slotId === selectedSlotId ? estimate.breakdown : null;
+  const breakdown = activeEstimate ?? getListingValuation(listing);
   const isOwn = currentUser?._id === listing.user_id;
   const openSlots = slots
     // Slots under 15 min (made before that rule existed) can never be booked, so don't offer them.
@@ -171,7 +160,10 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
 
   return (
     <Modal visible={!!listing} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.backdrop}
+      >
         <View style={styles.sheet}>
           <View style={styles.sheetHandleWrap}>
             <View style={styles.sheetHandle} />
@@ -179,7 +171,13 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
               <Ionicons name="close" size={20} color={colors.textMuted} />
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={styles.sheetContent}>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={[
+              styles.sheetContent,
+              { paddingBottom: Math.max(insets.bottom, spacing.lg) },
+            ]}
+          >
             <View style={styles.detailTopRow}>
               <Text style={styles.badge}>
                 {listing.exchange_type === 'LIVE' ? 'Live Session' : 'Service Task'} • {category?.name} • {listing.tier_level}
@@ -200,7 +198,7 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
 
             <ValuationBreakdownCard
               breakdown={breakdown}
-              title={estimate ? 'Exact price for the selected slot' : undefined}
+              title={activeEstimate ? 'Exact price for the selected slot' : undefined}
             />
 
             {!isOwn && listing.exchange_type === 'LIVE' && (
@@ -348,8 +346,24 @@ export const ListingDetailModal: React.FC<DetailModalProps> = ({
             </View>
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
+  );
+};
+
+export const ListingDetailModal: React.FC<DetailModalProps> = ({
+  listing,
+  onClose,
+  onSuccess,
+}) => {
+  if (!listing) return null;
+  return (
+    <ListingDetailContent
+      key={listing._id}
+      listing={listing}
+      onClose={onClose}
+      onSuccess={onSuccess}
+    />
   );
 };
 
@@ -367,22 +381,18 @@ export const CreateListingModal: React.FC<CreateModalProps> = ({
   onSuccess,
 }) => {
   const { currentUser, categories, createListing } = useApp();
+  const insets = useSafeAreaInsets();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [categoryId, setCategoryId] = useState(categories[0]?._id ?? '');
-
-  // The category list is replaced when real data arrives from the backend. If the
-  // remembered id no longer exists, fall back to the first one.
-  useEffect(() => {
-    if (categories.length > 0 && !categories.some((c) => c._id === categoryId)) {
-      setCategoryId(categories[0]._id);
-    }
-  }, [categories, categoryId]);
+  const activeCategoryId = categories.some((c) => c._id === categoryId)
+    ? categoryId
+    : (categories[0]?._id ?? '');
   const [exchangeType, setExchangeType] = useState<ExchangeType>('LIVE');
   const [tierLevel, setTierLevel] = useState<SkillTier>('BEGINNER');
   const [error, setError] = useState<string | null>(null);
 
-  const selectedCategory = categories.find((c) => c._id === categoryId) ?? categories[0];
+  const selectedCategory = categories.find((c) => c._id === activeCategoryId) ?? categories[0];
   // Demand is computed by the server from live activity after publishing,
   // so the preview assumes neutral demand (1.0). Tier is included like on the server.
   const preview = calculateCreditValuation(
@@ -400,7 +410,7 @@ export const CreateListingModal: React.FC<CreateModalProps> = ({
     const result = await createListing({
       title,
       description,
-      category_id: categoryId,
+      category_id: activeCategoryId,
       exchange_type: exchangeType,
       tier_level: tierLevel,
     });
@@ -417,7 +427,10 @@ export const CreateListingModal: React.FC<CreateModalProps> = ({
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.backdrop}
+      >
         <View style={styles.sheet}>
           <View style={styles.sheetHandleWrap}>
             <View style={styles.sheetHandle} />
@@ -425,7 +438,13 @@ export const CreateListingModal: React.FC<CreateModalProps> = ({
               <Ionicons name="close" size={20} color={colors.textMuted} />
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={styles.sheetContent}>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={[
+              styles.sheetContent,
+              { paddingBottom: Math.max(insets.bottom, spacing.lg) },
+            ]}
+          >
             <Text style={styles.title}>Offer a New Skill</Text>
 
             <TextInput
@@ -462,10 +481,10 @@ export const CreateListingModal: React.FC<CreateModalProps> = ({
               {categories.map((cat) => (
                 <Pressable
                   key={cat._id}
-                  style={[styles.pill, categoryId === cat._id && styles.pillActive]}
+                  style={[styles.pill, activeCategoryId === cat._id && styles.pillActive]}
                   onPress={() => setCategoryId(cat._id)}
                 >
-                  <Text style={[styles.pillText, categoryId === cat._id && styles.pillTextActive]}>
+                  <Text style={[styles.pillText, activeCategoryId === cat._id && styles.pillTextActive]}>
                     {cat.name}
                   </Text>
                 </Pressable>
@@ -501,7 +520,7 @@ export const CreateListingModal: React.FC<CreateModalProps> = ({
             </View>
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };

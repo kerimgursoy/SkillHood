@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   FlatList,
@@ -43,17 +43,12 @@ export const WalletScreen: React.FC = () => {
     return users.filter((u) => owners.has(u._id) && u.is_active);
   }, [users, listings, currentUser]);
 
-  // When categories/providers (re)load, drop selections that no longer exist.
-  useEffect(() => {
-    if (categories.length && !categories.some((c) => c._id === selectedCategoryId)) {
-      setSelectedCategoryId(categories[0]._id);
-    }
-  }, [categories, selectedCategoryId]);
-  useEffect(() => {
-    if (providers.length && !providers.some((u) => u._id === selectedProviderId)) {
-      setSelectedProviderId(providers[0]._id);
-    }
-  }, [providers, selectedProviderId]);
+  const activeCategoryId = categories.some((c) => c._id === selectedCategoryId)
+    ? selectedCategoryId
+    : (categories[0]?._id ?? '');
+  const activeProviderId = providers.some((u) => u._id === selectedProviderId)
+    ? selectedProviderId
+    : (providers[0]?._id ?? '');
 
   // Reload balance + ledger every time this tab is opened, so it never shows stale numbers.
   useFocusEffect(
@@ -63,8 +58,8 @@ export const WalletScreen: React.FC = () => {
     }, [])
   );
 
-  const selectedCategory = categories.find((c) => c._id === selectedCategoryId) ?? categories[0];
-  const selectedProvider = providers.find((u) => u._id === selectedProviderId) ?? providers[0];
+  const selectedCategory = categories.find((c) => c._id === activeCategoryId) ?? categories[0];
+  const selectedProvider = providers.find((u) => u._id === activeProviderId) ?? providers[0];
 
   // Same formula as the server: BaseRate x (SkillValue x Tier) x Demand x Reputation
   const simBreakdown = useMemo(
@@ -142,13 +137,13 @@ export const WalletScreen: React.FC = () => {
           {categories.map((c) => (
             <Pressable
               key={c._id}
-              style={[styles.pill, selectedCategoryId === c._id && styles.pillActive]}
+              style={[styles.pill, activeCategoryId === c._id && styles.pillActive]}
               onPress={() => {
                 setSelectedCategoryId(c._id);
                 setDemandOverride(null);
               }}
             >
-              <Text style={[styles.pillText, selectedCategoryId === c._id && styles.pillTextActive]}>
+              <Text style={[styles.pillText, activeCategoryId === c._id && styles.pillTextActive]}>
                 {c.name}
               </Text>
             </Pressable>
@@ -173,10 +168,10 @@ export const WalletScreen: React.FC = () => {
           {providers.map((u) => (
             <Pressable
               key={u._id}
-              style={[styles.pill, selectedProviderId === u._id && styles.pillActive]}
+              style={[styles.pill, activeProviderId === u._id && styles.pillActive]}
               onPress={() => setSelectedProviderId(u._id)}
             >
-              <Text style={[styles.pillText, selectedProviderId === u._id && styles.pillTextActive]}>
+              <Text style={[styles.pillText, activeProviderId === u._id && styles.pillTextActive]}>
                 @{u.username} ({u.reputation_factor}x)
               </Text>
             </Pressable>

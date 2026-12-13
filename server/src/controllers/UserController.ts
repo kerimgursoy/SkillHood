@@ -39,14 +39,22 @@ export class UserController {
       const userId = req.user?.userId;
       if (!userId) throw new UnauthorizedError();
 
-      const { username, bio, avatar_url, notification_preferences, consent, fcm_token } = req.body as {
-        username?: string;
-        bio?: string;
-        avatar_url?: string;
-        notification_preferences?: { push_enabled?: boolean; email_enabled?: boolean };
-        consent?: { kvkk_accepted?: boolean; gdpr_accepted?: boolean; marketing_opt_in?: boolean };
-        fcm_token?: string;
-      };
+      const { username, bio, avatar_url, notification_preferences, consent, fcm_token, remove_fcm_token } =
+        req.body as {
+          username?: string;
+          bio?: string;
+          avatar_url?: string;
+          notification_preferences?: { push_enabled?: boolean; email_enabled?: boolean };
+          consent?: { kvkk_accepted?: boolean; gdpr_accepted?: boolean; marketing_opt_in?: boolean };
+          fcm_token?: string;
+          remove_fcm_token?: string;
+        };
+
+      let previousAvatarUrl: string | undefined;
+      if (avatar_url !== undefined) {
+        const existing = await User.findById(userId).select('avatar_url').lean();
+        previousAvatarUrl = existing?.avatar_url;
+      }
 
       const updates: Record<string, unknown> = {};
       if (username !== undefined) updates.username = username.trim();
@@ -67,9 +75,15 @@ export class UserController {
         updates['consent.accepted_at'] = new Date();
       }
 
-      const updateQuery: Record<string, unknown> = { $set: updates };
+      const updateQuery: Record<string, unknown> = {};
+      if (Object.keys(updates).length > 0) {
+        updateQuery.$set = updates;
+      }
       if (fcm_token) {
         updateQuery.$addToSet = { fcm_tokens: fcm_token };
+      }
+      if (remove_fcm_token) {
+        updateQuery.$pull = { fcm_tokens: remove_fcm_token };
       }
 
       const updated = await User.findByIdAndUpdate(userId, updateQuery, { new: true, runValidators: true })
@@ -77,6 +91,15 @@ export class UserController {
         .lean();
 
       if (!updated) throw new NotFoundError('User profile not found.');
+
+      if (
+        previousAvatarUrl &&
+        avatar_url !== undefined &&
+        avatar_url.trim() !== previousAvatarUrl &&
+        previousAvatarUrl.includes('firebasestorage.googleapis.com')
+      ) {
+        void FirebaseService.deleteFileByUrl(previousAvatarUrl);
+      }
 
       res.status(200).json({ user: updated });
     } catch (err) {

@@ -31,7 +31,10 @@ yarn-error.*
 *.pem
 
 # local env files
-.env*.local
+.env
+.env.*
+!.env.example
+!server/.env.example
 
 # typescript
 *.tsbuildinfo
@@ -40,9 +43,9 @@ yarn-error.*
 /ios
 /android
 
-.env
 coverage/
 server/uploads/
+.mongo-data/
 google-services.json
 GoogleService-Info.plist
 

@@ -1,11 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import {
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   Share,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -22,6 +24,7 @@ export const ProfileScreen: React.FC = () => {
     listings,
     logout,
     updateProfile,
+    updateNotificationPreferences,
     uploadAvatar,
     removeAvatar,
     toggleListingActive,
@@ -60,19 +63,14 @@ export const ProfileScreen: React.FC = () => {
     };
   }, [transactions, currentUser]);
 
-  const [username, setUsername] = useState(currentUser?.username ?? '');
-  const [bio, setBio] = useState(currentUser?.bio ?? '');
+  const [draftUsername, setDraftUsername] = useState<string | null>(null);
+  const [draftBio, setDraftBio] = useState<string | null>(null);
+  const username = draftUsername ?? currentUser?.username ?? '';
+  const bio = draftBio ?? currentUser?.bio ?? '';
   const [exportedJson, setExportedJson] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
-
-  // Only reset the form when the saved username/bio really change, not on every
-  // background refresh (e.g. wallet reload), which would wipe what the user is typing.
-  useEffect(() => {
-    setUsername(currentUser?.username ?? '');
-    setBio(currentUser?.bio ?? '');
-  }, [currentUser?.username, currentUser?.bio]);
 
   const myListings = useMemo(
     () => listings.filter((l) => l.user_id === currentUser?._id),
@@ -85,8 +83,24 @@ export const ProfileScreen: React.FC = () => {
   };
 
   const [saving, setSaving] = useState(false);
+  const [updatingPush, setUpdatingPush] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [exporting, setExporting] = useState(false);
+
+  const pushEnabled = currentUser?.notification_preferences?.push_enabled ?? true;
+
+  const handleTogglePush = async (next: boolean) => {
+    if (updatingPush) return;
+    setError(null);
+    setUpdatingPush(true);
+    const res = await updateNotificationPreferences(next);
+    setUpdatingPush(false);
+    if (!res.ok) {
+      setError(res.error ?? 'Could not update notification preferences.');
+      return;
+    }
+    showToast(next ? 'Push notifications enabled.' : 'Push notifications muted.');
+  };
 
   const handlePickAvatar = async () => {
     if (uploadingPhoto) return;
@@ -141,6 +155,8 @@ export const ProfileScreen: React.FC = () => {
       setError(res.error ?? 'Could not update profile.');
       return;
     }
+    setDraftUsername(null);
+    setDraftBio(null);
     showToast('Profile details updated.');
   };
 
@@ -195,7 +211,15 @@ export const ProfileScreen: React.FC = () => {
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+    >
       {banner && (
         <View style={styles.banner}>
           <Ionicons name="checkmark-circle" size={18} color={colors.success} />
@@ -257,14 +281,14 @@ export const ProfileScreen: React.FC = () => {
           placeholder="Username"
           autoCapitalize="none"
           value={username}
-          onChangeText={setUsername}
+          onChangeText={setDraftUsername}
         />
         <TextInput
           style={[styles.input, styles.multiline]}
           multiline
           placeholder="Short bio..."
           value={bio}
-          onChangeText={setBio}
+          onChangeText={setDraftBio}
         />
 
         {error && <Text style={styles.error}>{error}</Text>}
@@ -272,6 +296,20 @@ export const ProfileScreen: React.FC = () => {
         <Pressable style={styles.primaryBtn} onPress={handleSaveProfile} disabled={saving}>
           <Text style={styles.primaryBtnText}>{saving ? 'Saving...' : 'Save Profile'}</Text>
         </Pressable>
+
+        <View style={styles.prefRow}>
+          <View style={styles.prefInfo}>
+            <Text style={styles.prefTitle}>Push Notifications</Text>
+            <Text style={styles.muted}>Get alerts on this device for bookings, deliveries & payouts.</Text>
+          </View>
+          <Switch
+            value={pushEnabled}
+            onValueChange={handleTogglePush}
+            disabled={updatingPush}
+            trackColor={{ false: colors.border, true: colors.primaryBorder }}
+            thumbColor={pushEnabled ? colors.primary : colors.surface}
+          />
+        </View>
       </View>
 
       <View style={styles.card}>
@@ -348,6 +386,7 @@ export const ProfileScreen: React.FC = () => {
         </Pressable>
       </View>
     </ScrollView>
+    </KeyboardAvoidingView>
   );
 };
 
@@ -381,7 +420,18 @@ const styles = StyleSheet.create({
   },
   cardTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
   avatarRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 4 },
-  avatarActions: { gap: 6 },
+  avatarActions: { flex: 1, gap: 6 },
+  prefRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  prefInfo: { flex: 1, gap: 2 },
+  prefTitle: { fontSize: 14, fontWeight: '700', color: colors.text },
   photoBtn: {
     flexDirection: 'row',
     alignItems: 'center',

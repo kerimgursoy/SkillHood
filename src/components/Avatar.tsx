@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { colors } from '../theme/theme';
+import { resolveUploadUrl } from '../utils/fileUpload';
 
 interface Props {
   uri?: string | null;
@@ -10,21 +11,19 @@ interface Props {
 
 /** Circular user avatar that shows a photo when available, or a clean initial badge. */
 export const Avatar: React.FC<Props> = ({ uri, name = '?', size = 36 }) => {
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [uri]);
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const resolvedUri = resolveUploadUrl(uri);
+  const failed = Boolean(resolvedUri && failedUri === resolvedUri);
 
   const initial = (name.trim()[0] ?? '?').toUpperCase();
   const radiusStyle = { width: size, height: size, borderRadius: size / 2 };
 
-  if (uri && !failed) {
+  if (resolvedUri && !failed) {
     return (
       <Image
-        source={{ uri }}
+        source={{ uri: resolvedUri }}
         style={[styles.image, radiusStyle]}
-        onError={() => setFailed(true)}
+        onError={() => setFailedUri(resolvedUri)}
         accessibilityLabel={`${name}'s profile picture`}
       />
     );

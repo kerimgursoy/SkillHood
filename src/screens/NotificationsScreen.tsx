@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { NavigationProp, ParamListBase, useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { AppNotification } from '../types/models';
@@ -34,6 +35,7 @@ export const NotificationsScreen: React.FC = () => {
     markAllNotificationsRead,
   } = useApp();
   const navigation = useNavigation<NavigationProp<ParamListBase>>();
+  const insets = useSafeAreaInsets();
   const [error, setError] = useState<string | null>(null);
 
   // Always show the latest when the screen opens.
@@ -123,7 +125,10 @@ export const NotificationsScreen: React.FC = () => {
         data={notifications}
         keyExtractor={(n) => n._id}
         renderItem={renderItem}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[
+          styles.list,
+          { paddingBottom: Math.max(insets.bottom, spacing.md) },
+        ]}
         refreshControl={<RefreshControl refreshing={notificationsLoading} onRefresh={refreshNotifications} />}
         ListEmptyComponent={
           <View style={styles.emptyWrap}>

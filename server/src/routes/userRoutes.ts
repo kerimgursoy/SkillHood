@@ -11,6 +11,7 @@ const updateProfileSchema = z.object({
   bio: z.string().max(500).optional(),
   avatar_url: z.string().url().or(z.literal('')).optional(),
   fcm_token: z.string().min(1).optional(),
+  remove_fcm_token: z.string().min(1).optional(),
   notification_preferences: z
     .object({
       push_enabled: z.boolean().optional(),

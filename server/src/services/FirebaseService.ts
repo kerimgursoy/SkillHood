@@ -1,4 +1,8 @@
-import { getFirebaseAdmin } from '../config/firebase';
+import crypto from 'crypto';
+import { getAuth } from 'firebase-admin/auth';
+import { getMessaging } from 'firebase-admin/messaging';
+import { getStorage } from 'firebase-admin/storage';
+import { getFirebaseApp } from '../config/firebase';
 import { env } from '../config/env';
 
 export interface DecodedFirebaseUser {
@@ -9,8 +13,8 @@ export interface DecodedFirebaseUser {
 
 export class FirebaseService {
   static async verifyIdToken(token: string, checkRevoked = true): Promise<DecodedFirebaseUser> {
-    const admin = getFirebaseAdmin();
-    const decoded = await admin.auth().verifyIdToken(token, checkRevoked);
+    const auth = getAuth(getFirebaseApp());
+    const decoded = await auth.verifyIdToken(token, checkRevoked);
     return {
       uid: decoded.uid,
       email: decoded.email,
@@ -19,8 +23,7 @@ export class FirebaseService {
   }
 
   static async revokeRefreshTokens(firebaseUid: string): Promise<void> {
-    const admin = getFirebaseAdmin();
-    await admin.auth().revokeRefreshTokens(firebaseUid);
+    await getAuth(getFirebaseApp()).revokeRefreshTokens(firebaseUid);
   }
 
   /**
@@ -28,9 +31,8 @@ export class FirebaseService {
    * Deleting a user also invalidates their refresh tokens.
    */
   static async deleteUser(firebaseUid: string): Promise<void> {
-    const admin = getFirebaseAdmin();
     try {
-      await admin.auth().deleteUser(firebaseUid);
+      await getAuth(getFirebaseApp()).deleteUser(firebaseUid);
     } catch (err) {
       // Already gone (e.g. a retry after a partial failure) -> nothing left to erase.
       if ((err as { code?: string })?.code === 'auth/user-not-found') return;
@@ -39,9 +41,9 @@ export class FirebaseService {
   }
 
   static async disableUser(firebaseUid: string): Promise<void> {
-    const admin = getFirebaseAdmin();
-    await admin.auth().revokeRefreshTokens(firebaseUid);
-    await admin.auth().updateUser(firebaseUid, { disabled: true });
+    const auth = getAuth(getFirebaseApp());
+    await auth.revokeRefreshTokens(firebaseUid);
+    await auth.updateUser(firebaseUid, { disabled: true });
   }
 
   static async sendPushNotification(
@@ -51,22 +53,83 @@ export class FirebaseService {
     if (!fcmTokens || fcmTokens.length === 0) {
       return;
     }
-    const admin = getFirebaseAdmin();
-    await admin.messaging().sendEachForMulticast({
-      tokens: fcmTokens,
-      notification: {
-        title: payload.title,
-        body: payload.body,
-      },
-      data: payload.data,
-    });
+    const expoTokens = fcmTokens.filter((t) => /^(Exponent|Expo)PushToken\[/.test(t));
+    const nativeTokens = fcmTokens.filter((t) => !/^(Exponent|Expo)PushToken\[/.test(t));
+
+    if (nativeTokens.length > 0) {
+      await getMessaging(getFirebaseApp()).sendEachForMulticast({
+        tokens: nativeTokens,
+        notification: {
+          title: payload.title,
+          body: payload.body,
+        },
+        data: payload.data,
+      });
+    }
+
+    if (expoTokens.length > 0) {
+      await fetch('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(
+          expoTokens.map((to) => ({
+            to,
+            title: payload.title,
+            body: payload.body,
+            data: payload.data ?? {},
+            sound: 'default',
+          }))
+        ),
+      });
+    }
   }
 
-  static async uploadDeliverable(buffer: Buffer, storagePath: string, contentType = 'application/octet-stream'): Promise<string> {
-    const admin = getFirebaseAdmin();
-    const bucket = admin.storage().bucket(env.firebaseStorageBucket);
+  static async uploadFile(
+    buffer: Buffer,
+    storagePath: string,
+    contentType = 'application/octet-stream'
+  ): Promise<string> {
+    const bucket = getStorage(getFirebaseApp()).bucket(env.firebaseStorageBucket);
     const file = bucket.file(storagePath);
-    await file.save(buffer, { contentType, resumable: false });
-    return `https://storage.googleapis.com/${env.firebaseStorageBucket}/${storagePath}`;
+    const downloadToken = crypto.randomUUID();
+    await file.save(buffer, {
+      contentType,
+      resumable: false,
+      metadata: {
+        contentType,
+        metadata: {
+          firebaseStorageDownloadTokens: downloadToken,
+        },
+      },
+    });
+    const encodedPath = encodeURIComponent(storagePath);
+    return `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(
+      env.firebaseStorageBucket
+    )}/o/${encodedPath}?alt=media&token=${downloadToken}`;
+  }
+
+  static async deleteFileByUrl(fileUrl: string): Promise<void> {
+    try {
+      const parsed = new URL(fileUrl);
+      if (parsed.hostname !== 'firebasestorage.googleapis.com') return;
+      const match = parsed.pathname.match(/^\/v0\/b\/([^/]+)\/o\/(.+)$/);
+      if (!match) return;
+      const bucketName = decodeURIComponent(match[1]);
+      const storagePath = decodeURIComponent(match[2]);
+      await getStorage(getFirebaseApp())
+        .bucket(bucketName)
+        .file(storagePath)
+        .delete({ ignoreNotFound: true });
+    } catch {
+      // Best-effort cleanup: never fail profile updates if an old file is already missing.
+    }
+  }
+
+  static async uploadDeliverable(
+    buffer: Buffer,
+    storagePath: string,
+    contentType = 'application/octet-stream'
+  ): Promise<string> {
+    return FirebaseService.uploadFile(buffer, storagePath, contentType);
   }
 }

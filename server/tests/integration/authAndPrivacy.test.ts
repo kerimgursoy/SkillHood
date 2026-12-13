@@ -70,11 +70,24 @@ describe('Integration: Authentication & Privacy (AUTH-001..004, PRIV-001..004)',
       .set('Authorization', 'Bearer token-alice')
       .send({
         bio: 'Updated acoustic guitarist bio',
+        fcm_token: 'fcm_device_2',
         notification_preferences: { push_enabled: true, email_enabled: false },
         consent: { kvkk_accepted: true, gdpr_accepted: true, marketing_opt_in: true },
       });
     expect(updateRes.status).toBe(200);
     expect(updateRes.body.user.bio).toBe('Updated acoustic guitarist bio');
+
+    const withTwoTokens = await User.findById(res.body.user._id).lean();
+    expect(withTwoTokens?.fcm_tokens).toEqual(expect.arrayContaining(['fcm_device_1', 'fcm_device_2']));
+
+    const removeTokenRes = await request(app)
+      .put('/api/users/me')
+      .set('Authorization', 'Bearer token-alice')
+      .send({ remove_fcm_token: 'fcm_device_2' });
+    expect(removeTokenRes.status).toBe(200);
+    const afterRemove = await User.findById(res.body.user._id).lean();
+    expect(afterRemove?.fcm_tokens).not.toContain('fcm_device_2');
+    expect(afterRemove?.fcm_tokens).toContain('fcm_device_1');
 
     const dashRes = await request(app)
       .get('/api/users/dashboard')
