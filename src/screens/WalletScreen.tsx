@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { useApp } from '../context/AppContext';
 import { calculateCreditValuation, getTierMultiplier } from '../engine/creditReputation';
-import { ValuationBreakdownCard } from '../components/ValuationBreakdownCard';
+import { DashedRule, ValuationBreakdownCard } from '../components/ValuationBreakdownCard';
 import { SkillTier, Transaction } from '../types/models';
 import { colors, radius, shadows, spacing, fonts } from '../theme/theme';
 import { formatDate } from '../utils/datetime';
@@ -79,25 +79,44 @@ export const WalletScreen: React.FC = () => {
     );
   }, [transactions, currentUser]);
 
+  // Credits paid out to this user (finished exchanges where they were paid).
+  const earned = useMemo(
+    () =>
+      userTransactions
+        .filter((t) => t.receiver_id === currentUser?._id && t.status === 'COMPLETED')
+        .reduce((sum, t) => sum + t.amount, 0),
+    [userTransactions, currentUser]
+  );
+
   const getUsername = (id: string) => users.find((u) => u._id === id)?.username ?? id;
 
-  const renderTx = ({ item }: { item: Transaction }) => {
+  // Each transaction is a line on one receipt (design D): who it went to or came from,
+  // its type and status, the date, and the amount. Same data as before.
+  const renderTx = ({ item, index }: { item: Transaction; index: number }) => {
     const isIncoming = item.receiver_id === currentUser?._id;
     return (
-      <View style={styles.txCard}>
-        <View style={styles.rowBetween}>
-          <Text style={styles.txType}>
-            {item.exchange_type} • {item.status}
-          </Text>
+      <View>
+        {index > 0 && <DashedRule />}
+        <View style={styles.txRow}>
+          <View style={[styles.txDot, isIncoming ? styles.txDotIn : styles.txDotOut]}>
+            <Text style={[styles.txDotText, isIncoming ? styles.txDotTextIn : styles.txDotTextOut]}>
+              {isIncoming ? '+' : '−'}
+            </Text>
+          </View>
+          <View style={styles.txBody}>
+            <Text style={styles.txType}>
+              {item.exchange_type} · {item.status}
+            </Text>
+            <Text style={styles.txMeta}>
+              @{getUsername(item.sender_id)} → @{getUsername(item.receiver_id)}
+            </Text>
+            <Text style={styles.txMeta}>{formatDate(item.created_at)}</Text>
+          </View>
           <Text style={[styles.txAmount, isIncoming ? styles.creditIn : styles.creditOut]}>
-            {isIncoming ? '+' : '-'}
-            {item.amount.toFixed(2)} CR
+            {isIncoming ? '+' : '−'}
+            {item.amount.toFixed(2)}
           </Text>
         </View>
-        <Text style={styles.txMeta}>
-          @{getUsername(item.sender_id)} → @{getUsername(item.receiver_id)} •{' '}
-          {formatDate(item.created_at)}
-        </Text>
       </View>
     );
   };
@@ -114,21 +133,50 @@ export const WalletScreen: React.FC = () => {
           <Text style={styles.errorText}>Tap to retry</Text>
         </Pressable>
       )}
-      <View style={styles.balanceGrid}>
-        <View style={[styles.balanceCard, styles.availableCard]}>
+      {/* Design D: the balance as a SkillHood card, with on-hold and earned credits beside it. */}
+      <View style={styles.walletCard}>
+        {/* clipped separately so the card keeps its shadow on iPhone */}
+        <View style={styles.walletRingClip} pointerEvents="none">
+          <View style={styles.walletRing} />
+        </View>
+        <Text style={styles.walletCardLabel}>
+          SKILLHOOD CARD · @{(currentUser?.username ?? '').toUpperCase()}
+        </Text>
+        <View>
           <Text style={styles.balanceLabel}>Available</Text>
           <Text style={styles.balanceValue}>
             {(currentUser?.wallet.available_balance ?? 0).toFixed(2)} CR
           </Text>
         </View>
+      </View>
+      <View style={styles.balanceGrid}>
         <View style={[styles.balanceCard, styles.escrowCard]}>
           <Text style={styles.balanceLabel}>On hold (escrow)</Text>
-          <Text style={[styles.balanceValue, styles.escrowValue]}>
-            {(currentUser?.wallet.escrow_balance ?? 0).toFixed(2)} CR
+          <Text style={[styles.tileValue, styles.escrowValue]}>
+            {(currentUser?.wallet.escrow_balance ?? 0).toFixed(2)}
           </Text>
+        </View>
+        <View style={styles.balanceCard}>
+          <Text style={styles.balanceLabel}>Earned</Text>
+          <Text style={styles.tileValue}>{earned.toFixed(2)}</Text>
+        </View>
+        <View style={styles.balanceCard}>
+          <Text style={styles.balanceLabel}>Receipts</Text>
+          <Text style={styles.tileValue}>{userTransactions.length}</Text>
         </View>
       </View>
 
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Receipts · ledger & audit history ({userTransactions.length})</Text>
+        <FlatList
+          data={userTransactions}
+          keyExtractor={(item) => item._id}
+          renderItem={renderTx}
+          scrollEnabled={false}
+          style={userTransactions.length > 0 ? styles.receipt : undefined}
+          ListEmptyComponent={<Text style={styles.empty}>No transactions yet.</Text>}
+        />
+      </View>
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Credit Engine Simulator</Text>
         <Text style={styles.hint}>Select category, tier, provider reputation, and demand:</Text>
@@ -198,17 +246,6 @@ export const WalletScreen: React.FC = () => {
         <ValuationBreakdownCard breakdown={simBreakdown} title="Calculated Formula Output" />
       </View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Ledger & Audit History ({userTransactions.length})</Text>
-        <FlatList
-          data={userTransactions}
-          keyExtractor={(item) => item._id}
-          renderItem={renderTx}
-          scrollEnabled={false}
-          contentContainerStyle={styles.txList}
-          ListEmptyComponent={<Text style={styles.empty}>No transactions yet.</Text>}
-        />
-      </View>
     </ScrollView>
   );
 };
@@ -228,8 +265,8 @@ const styles = StyleSheet.create({
   balanceCard: {
     flex: 1,
     backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: spacing.md,
+    borderRadius: 0,
+    padding: 12,
     borderWidth: 2,
     borderColor: colors.border,
     gap: 4,
@@ -238,7 +275,12 @@ const styles = StyleSheet.create({
   availableCard: { backgroundColor: colors.live }, // the green "card"
   escrowCard: { backgroundColor: colors.pink }, // pink always means "on hold"
   balanceLabel: { fontFamily: fonts.monoBold, fontSize: 12, color: colors.ink, textTransform: 'uppercase' },
-  balanceValue: { fontFamily: fonts.display, fontSize: 34, color: colors.ink },
+  balanceValue: {
+    fontFamily: fonts.display,
+    fontSize: 54,
+    color: colors.ink,
+    lineHeight: 56,
+  },
   escrowValue: { color: colors.ink },
   section: {
     backgroundColor: colors.surface,
@@ -249,7 +291,13 @@ const styles = StyleSheet.create({
     gap: 10,
     ...shadows.card,
   },
-  sectionTitle: { fontFamily: fonts.bodyBold, fontSize: 16, color: colors.text },
+  sectionTitle: {
+    fontFamily: fonts.display,
+    fontSize: 26,
+    color: colors.text,
+    lineHeight: 28,
+    textTransform: 'uppercase',
+  },
   hint: { fontFamily: fonts.body, fontSize: 12, color: colors.textMuted },
   pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   pill: {
@@ -263,20 +311,73 @@ const styles = StyleSheet.create({
   pillActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   pillText: { fontFamily: fonts.bodySemi, fontSize: 12, color: colors.textMuted },
   pillTextActive: { color: '#FFFFFF' },
-  txList: { gap: 8 },
-  txCard: {
-    padding: 12,
-    borderRadius: radius.sm,
-    backgroundColor: colors.background,
+  receipt: {
+    backgroundColor: colors.surface,
     borderWidth: 2,
     borderColor: colors.border,
-    gap: 4,
+    paddingHorizontal: 14,
   },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  txType: { fontFamily: fonts.bodyBold, fontSize: 12, color: colors.text },
-  txAmount: { fontFamily: fonts.bodyHeavy, fontSize: 14 },
+  txRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 },
+  txDot: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  txDotIn: { backgroundColor: colors.live },
+  txDotOut: { backgroundColor: colors.pink },
+  txDotText: { fontFamily: fonts.monoBold, fontSize: 14, lineHeight: 16 },
+  txDotTextIn: { color: colors.ink },
+  txDotTextOut: { color: colors.ink },
+  txBody: { flex: 1, gap: 1 },
+  txType: { fontFamily: fonts.monoBold, fontSize: 12, color: colors.text, textTransform: 'uppercase' },
+  txAmount: { fontFamily: fonts.monoBold, fontSize: 15 },
   creditIn: { color: colors.success },
-  creditOut: { color: colors.danger },
-  txMeta: { fontFamily: fonts.body, fontSize: 11, color: colors.textMuted },
+  creditOut: { color: colors.text },
+  txMeta: { fontFamily: fonts.mono, fontSize: 12, color: colors.textMuted },
   empty: { fontFamily: fonts.body, color: colors.textMuted, fontSize: 13 },
+  tileValue: {
+    fontFamily: fonts.display,
+    fontSize: 26,
+    color: colors.ink,
+  },
+  walletCard: {
+    backgroundColor: colors.live,
+    borderWidth: 2,
+    borderColor: colors.border,
+    borderRadius: 14,
+    padding: 18,
+    minHeight: 180,
+    justifyContent: 'space-between',
+    ...shadows.elevated,
+  },
+  walletRing: {
+    position: 'absolute',
+    right: -50,
+    bottom: -64,
+    width: 160,
+    height: 160,
+    borderRadius: 80,
+    borderWidth: 14,
+    borderColor: colors.ink,
+    opacity: 0.12,
+  },
+  walletCardLabel: {
+    fontFamily: fonts.monoBold,
+    fontSize: 12,
+    color: colors.ink,
+    letterSpacing: 0.4,
+  },
+  walletRingClip: {
+    borderRadius: 12,
+    overflow: 'hidden',
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
 });

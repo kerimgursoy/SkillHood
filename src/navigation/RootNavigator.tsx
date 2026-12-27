@@ -6,7 +6,7 @@ import {
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
@@ -18,7 +18,7 @@ import { WalletScreen } from '../screens/WalletScreen';
 import { ScheduleScreen } from '../screens/ScheduleScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
 import { NotificationsScreen } from '../screens/NotificationsScreen';
-import { colors, fonts, radius, shadows } from '../theme/theme';
+import { colors, fonts, shadows } from '../theme/theme';
 import { subscribeToPushEvents } from '../utils/pushNotifications';
 
 const Stack = createNativeStackNavigator();
@@ -50,29 +50,37 @@ const MainTabs: React.FC = () => {
             onProfilePress={() => navigation.navigate('Profile')}
           />
         ),
-        tabBarActiveTintColor: colors.pink,
+        tabBarActiveTintColor: '#FFFFFF',
         tabBarInactiveTintColor: '#CFCABB',
         tabBarHideOnKeyboard: Platform.OS !== 'web',
         tabBarStyle: {
           backgroundColor: colors.ink,
           borderTopColor: colors.ink,
-          height: 56 + bottomPad,
+          height: 60 + bottomPad,
           paddingBottom: bottomPad,
-          paddingTop: 6,
+          paddingTop: 8,
         },
-        tabBarLabelStyle: { fontSize: 12, fontFamily: fonts.display, textTransform: 'uppercase' },
+        // React Navigation gives the icon a fixed-size box, so the icon is drawn on its own
+        // (a padded wrapper got clipped on iPhone). The active tab is marked under its label,
+        // like the pink bar in design D.
         tabBarIcon: ({ color, focused }) => {
           const icon = TAB_ICONS[route.name];
           return (
-            <View style={[styles.tabIconPill, focused && styles.tabIconPillActive]}>
-              <Ionicons
-                name={icon ? (focused ? icon.active : icon.idle) : 'ellipse-outline'}
-                size={20}
-                color={color}
-              />
-            </View>
+            <Ionicons
+              name={icon ? (focused ? icon.active : icon.idle) : 'ellipse-outline'}
+              size={22}
+              color={focused ? colors.pink : color}
+            />
           );
         },
+        tabBarLabel: ({ focused, color, children }) => (
+          <View style={styles.tabLabelWrap}>
+            <Text style={[styles.tabLabel, { color }]} numberOfLines={1}>
+              {children}
+            </Text>
+            <View style={[styles.tabIndicator, focused && styles.tabIndicatorActive]} />
+          </View>
+        ),
       })}
     >
       {/* Route names stay the same (push-notification taps and screens navigate by them);
@@ -176,12 +184,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tabIconPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 3,
-    borderRadius: radius.pill,
+  tabLabelWrap: { alignItems: 'center', gap: 3 },
+  tabLabel: {
+    fontFamily: fonts.display,
+    fontSize: 12,
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
   },
-  tabIconPillActive: {
-    backgroundColor: 'rgba(255, 122, 182, 0.18)',
-  },
+  tabIndicator: { width: 22, height: 3, borderRadius: 2, backgroundColor: 'transparent' },
+  tabIndicatorActive: { backgroundColor: colors.pink },
 });

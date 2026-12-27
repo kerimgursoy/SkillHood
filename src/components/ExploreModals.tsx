@@ -21,7 +21,7 @@ import {
   SkillTier,
   ValuationBreakdown,
 } from '../types/models';
-import { colors, radius, shadows, spacing, fonts } from '../theme/theme';
+import { categoryColor, colors, radius, shadows, spacing, fonts } from '../theme/theme';
 import { Avatar } from './Avatar';
 import { DateTimeField } from './DateTimeField';
 import { ValuationBreakdownCard } from './ValuationBreakdownCard';
@@ -165,12 +165,6 @@ const ListingDetailContent: React.FC<{
         style={styles.backdrop}
       >
         <View style={styles.sheet}>
-          <View style={styles.sheetHandleWrap}>
-            <View style={styles.sheetHandle} />
-            <Pressable style={styles.closeIconBtn} onPress={onClose} hitSlop={8}>
-              <Ionicons name="close" size={20} color={colors.textMuted} />
-            </Pressable>
-          </View>
           <ScrollView
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={[
@@ -178,22 +172,66 @@ const ListingDetailContent: React.FC<{
               { paddingBottom: Math.max(insets.bottom, spacing.lg) },
             ]}
           >
-            <View style={styles.detailTopRow}>
-              <Text style={styles.badge}>
-                {listing.exchange_type === 'LIVE' ? 'Live Session' : 'Service Task'} • {category?.name} • {listing.tier_level}
-              </Text>
-            </View>
-            <Text style={styles.title}>{listing.title}</Text>
-            <View style={styles.providerRow}>
-              <Avatar uri={provider?.avatar_url} name={provider?.username} size={36} />
-              <View style={styles.providerInfo}>
-                <Text style={styles.providerName}>@{provider?.username ?? 'provider'}</Text>
-                <Text style={styles.meta}>
-                  ★ {provider?.reputation_score.toFixed(1) ?? '4.0'} ({provider?.reputation_factor ?? 1}x)
-                  {reviewsData ? ` • ${reviewsData.total_ratings} review${reviewsData.total_ratings === 1 ? '' : 's'}` : ''}
+            {/* Design D: the listing's category colour as a band, with the title printed large. */}
+            <View style={[styles.detailBand, { backgroundColor: categoryColor(category?.name) }]}>
+              <View style={styles.bandHandle} />
+              <View style={styles.detailTopRow}>
+                <View style={styles.bandLetter}>
+                  <Text style={styles.bandLetterText}>
+                    {(category?.name ?? '?').charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+                <Text style={styles.badge}>
+                  {category?.name} · {listing.tier_level}
                 </Text>
               </View>
+              <Text style={styles.detailTitle}>{listing.title}</Text>
+              <View style={styles.providerRow}>
+                <Avatar uri={provider?.avatar_url} name={provider?.username} size={36} />
+                <View style={styles.providerInfo}>
+                  <Text style={styles.bandProviderName}>@{provider?.username ?? 'provider'}</Text>
+                  <Text style={styles.bandMeta}>
+                    ★ {provider?.reputation_score.toFixed(1) ?? '4.0'} ({provider?.reputation_factor ?? 1}x)
+                    {reviewsData ? ` · ${reviewsData.total_ratings} review${reviewsData.total_ratings === 1 ? '' : 's'}` : ''}
+                  </Text>
+                </View>
+              </View>
             </View>
+
+            {/* What kind of exchange this is, said plainly: the app's two main features. */}
+            <View
+              style={[
+                styles.typeStrip,
+                listing.exchange_type === 'LIVE' ? styles.typeStripLive : styles.typeStripService,
+              ]}
+            >
+              <Ionicons
+                name={listing.exchange_type === 'LIVE' ? 'videocam-outline' : 'document-text-outline'}
+                size={20}
+                color={listing.exchange_type === 'LIVE' ? colors.ink : colors.onInk}
+              />
+              <Text
+                style={[
+                  styles.typeStripText,
+                  listing.exchange_type !== 'LIVE' && { color: colors.onInk },
+                ]}
+              >
+                {listing.exchange_type === 'LIVE' ? (
+                  <>
+                    <Text style={styles.typeStripBold}>Live session. </Text>
+                    You meet online at the time you pick. Your credits stay on hold until the
+                    session is confirmed.
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.typeStripBold}>Service task. </Text>
+                    Describe the job and set a deadline. Your credits stay on hold until you
+                    accept the delivery.
+                  </>
+                )}
+              </Text>
+            </View>
+
             <Text style={styles.body}>{listing.description}</Text>
 
             <ValuationBreakdownCard
@@ -203,7 +241,7 @@ const ListingDetailContent: React.FC<{
 
             {!isOwn && listing.exchange_type === 'LIVE' && (
               <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Select Available Time Slot</Text>
+                <Text style={styles.sectionTitle}>Pick a time</Text>
                 {slotsLoading ? (
                   <Text style={styles.emptyText}>Loading time slots...</Text>
                 ) : openSlots.length === 0 ? (
@@ -219,6 +257,7 @@ const ListingDetailContent: React.FC<{
                         onPress={() => setSelectedSlotId(slot._id)}
                       >
                         <Text style={[styles.slotText, active && styles.slotTextActive]}>{label}</Text>
+                        {active && <Ionicons name="checkmark-circle" size={18} color={colors.live} />}
                       </Pressable>
                     );
                   })
@@ -337,14 +376,21 @@ const ListingDetailContent: React.FC<{
                   <Text style={styles.primaryBtnText}>
                     {submitting
                       ? 'Locking credits...'
-                      : listing.exchange_type === 'LIVE'
-                        ? 'Confirm & Escrow'
-                        : 'Request Service'}
+                      : `${listing.exchange_type === 'LIVE' ? 'Book' : 'Request'} · hold ${breakdown.total_credits.toFixed(2)} CR`}
                   </Text>
                 </Pressable>
               )}
             </View>
           </ScrollView>
+          <Pressable
+            style={styles.bandClose}
+            onPress={onClose}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          >
+            <Ionicons name="close" size={20} color={colors.ink} />
+          </Pressable>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -535,8 +581,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    maxHeight: '90%',
+    // Kept below the top of the screen so the close button is never under the status bar
+    // or Expo Go's floating tools button.
+    maxHeight: '82%',
     width: '100%',
+    overflow: 'hidden',
     maxWidth: 520,
     alignSelf: 'center',
     ...shadows.elevated,
@@ -565,14 +614,78 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  detailTopRow: { flexDirection: 'row', alignItems: 'center' },
+  detailTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  detailBand: {
+    marginHorizontal: -spacing.lg,
+    marginTop: -6,
+    paddingHorizontal: spacing.lg,
+    paddingTop: 10,
+    paddingBottom: 18,
+    gap: 10,
+    borderBottomWidth: 2,
+    borderBottomColor: colors.border,
+  },
+  bandHandle: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.ink,
+    opacity: 0.6,
+    marginBottom: 14,
+  },
+  bandLetter: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bandLetterText: { fontFamily: fonts.bodyHeavy, fontSize: 14, color: '#FFFFFF' },
+  detailTitle: {
+    fontFamily: fonts.display,
+    fontSize: 40,
+    lineHeight: 40,
+    paddingTop: 4,
+    color: '#FFFFFF',
+    textTransform: 'uppercase',
+  },
+  bandProviderName: { fontFamily: fonts.bodyBold, fontSize: 15, color: '#FFFFFF' },
+  bandMeta: { fontFamily: fonts.bodySemi, fontSize: 13, color: '#FFFFFF' },
+  bandClose: {
+    position: 'absolute',
+    right: 14,
+    top: 14,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.surface,
+    borderWidth: 2,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  typeStrip: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    borderWidth: 2,
+    borderColor: colors.border,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  typeStripLive: { backgroundColor: colors.live },
+  typeStripService: { backgroundColor: colors.ink },
+  typeStripText: { flex: 1, fontFamily: fonts.body, fontSize: 14, lineHeight: 19, color: colors.ink },
+  typeStripBold: { fontFamily: fonts.bodyHeavy },
   sheetContent: {
     paddingHorizontal: spacing.lg,
     paddingTop: 6,
     paddingBottom: spacing.lg,
     gap: spacing.md,
   },
-  badge: { fontFamily: fonts.bodyBold, fontSize: 12, color: colors.secondary },
+  badge: { fontFamily: fonts.monoBold, fontSize: 13, color: '#FFFFFF', textTransform: 'uppercase' },
   title: { fontFamily: fonts.bodyHeavy, fontSize: 20, color: colors.text },
   providerRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   providerInfo: { flex: 1, gap: 2 },
@@ -644,18 +757,22 @@ const styles = StyleSheet.create({
   moreBtn: { alignSelf: 'flex-start', paddingVertical: 4 },
   moreBtnText: { fontFamily: fonts.bodyBold, fontSize: 12, color: colors.primary },
   section: { gap: spacing.sm },
-  sectionTitle: { fontFamily: fonts.bodyBold, fontSize: 13, color: colors.text },
+  sectionTitle: { fontFamily: fonts.monoBold, fontSize: 12, color: colors.text, textTransform: 'uppercase', letterSpacing: 0.4 },
   emptyText: { fontFamily: fonts.body, fontSize: 13, color: colors.warning },
   slotChip: {
-    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
     borderRadius: radius.sm,
     borderWidth: 2,
     borderColor: colors.border,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surface,
   },
-  slotChipActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
-  slotText: { fontFamily: fonts.bodySemi, fontSize: 13, color: colors.text },
-  slotTextActive: { color: colors.primary },
+  slotChipActive: { backgroundColor: colors.ink },
+  slotText: { fontFamily: fonts.monoBold, fontSize: 14, color: colors.text },
+  slotTextActive: { color: colors.onInk },
   input: { fontFamily: fonts.body,
     borderWidth: 2,
     borderColor: colors.border,
@@ -688,13 +805,34 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     alignItems: 'center',
   },
-  secondaryBtnText: { fontFamily: fonts.bodyBold, color: colors.text },
+  secondaryBtnText: { fontFamily: fonts.bodyHeavy, color: colors.text, textTransform: 'uppercase' },
+  // Main action as in the mockup: ink, uppercase, hard pink shadow.
   primaryBtn: {
     flex: 2,
-    paddingVertical: 13,
-    borderRadius: radius.sm,
-    backgroundColor: colors.primary,
+    paddingVertical: 15,
+    paddingHorizontal: 8,
+    borderRadius: radius.md,
+    borderWidth: 2,
+    borderColor: colors.border,
+    backgroundColor: colors.ink,
     alignItems: 'center',
+    marginRight: 5,
+    ...Platform.select({
+      web: { boxShadow: `5px 5px 0 ${colors.pink}` },
+      ios: {
+        shadowColor: colors.pink,
+        shadowOffset: { width: 5, height: 5 },
+        shadowOpacity: 1,
+        shadowRadius: 0,
+      },
+      default: {},
+    }),
   },
-  primaryBtnText: { fontFamily: fonts.bodyBold, color: '#FFFFFF' },
+  primaryBtnText: {
+    fontFamily: fonts.bodyHeavy,
+    color: colors.onInk,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    textAlign: 'center',
+  },
 });

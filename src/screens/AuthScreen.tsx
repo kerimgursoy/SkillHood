@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
+import { BrandMark } from '../components/BrandMark';
 import { colors, radius, shadows, spacing, fonts } from '../theme/theme';
 
 export const AuthScreen: React.FC = () => {
@@ -47,24 +48,23 @@ export const AuthScreen: React.FC = () => {
       >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <View style={styles.hero}>
-          <View style={styles.brandBadge}>
-            <Ionicons name="swap-horizontal" size={26} color="#FFFFFF" />
-          </View>
+          <BrandMark size={88} />
+          <Text style={styles.eyebrow}>THE NEIGHBOURHOOD SKILL BOARD</Text>
           <Text style={styles.brand}>SkillHood</Text>
           <Text style={styles.tagline}>
             Trade live 1-on-1 lessons and creative tasks using community credits.
           </Text>
           <View style={styles.highlights}>
-            <View style={styles.highlightChip}>
-              <Ionicons name="sparkles-outline" size={13} color={colors.primaryDark} />
-              <Text style={styles.highlightText}>100 CR starter</Text>
+            <View style={[styles.highlightChip, styles.chipInk]}>
+              <Ionicons name="sparkles-outline" size={12} color={colors.onInk} />
+              <Text style={[styles.highlightText, styles.chipInkText]}>100 CR starter</Text>
             </View>
-            <View style={styles.highlightChip}>
-              <Ionicons name="videocam-outline" size={13} color={colors.primaryDark} />
+            <View style={[styles.highlightChip, styles.chipLive]}>
+              <Ionicons name="videocam-outline" size={12} color={colors.ink} />
               <Text style={styles.highlightText}>Live sessions</Text>
             </View>
-            <View style={styles.highlightChip}>
-              <Ionicons name="shield-checkmark-outline" size={13} color={colors.primaryDark} />
+            <View style={[styles.highlightChip, styles.chipPink]}>
+              <Ionicons name="shield-checkmark-outline" size={12} color={colors.ink} />
               <Text style={styles.highlightText}>Escrow protected</Text>
             </View>
           </View>
@@ -166,7 +166,7 @@ export const AuthScreen: React.FC = () => {
             disabled={submitting}
           >
             {submitting ? (
-              <ActivityIndicator color="#FFFFFF" />
+              <ActivityIndicator color={colors.onInk} />
             ) : (
               <Text style={styles.buttonText}>{isRegister ? 'Get Started' : 'Sign In'}</Text>
             )}
@@ -186,26 +186,26 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     gap: spacing.lg,
   },
-  hero: { alignItems: 'center', gap: 10 },
-  brandBadge: {
-    width: 58,
-    height: 58,
-    borderRadius: 18,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadows.elevated,
+  hero: { alignItems: 'center', gap: 8 },
+  eyebrow: {
+    fontFamily: fonts.monoBold,
+    fontSize: 11,
+    letterSpacing: 1.2,
+    color: colors.textMuted,
+    marginTop: 6,
   },
-  brand: { fontFamily: fonts.bodyHeavy,
-    fontSize: 30,
+  brand: {
+    fontFamily: fonts.display,
+    fontSize: 54,
+    lineHeight: 56,
     color: colors.text,
-    letterSpacing: -0.6,
+    textTransform: 'uppercase',
   },
   tagline: { fontFamily: fonts.body,
-    fontSize: 14,
-    color: colors.textMuted,
+    fontSize: 15,
+    color: colors.textSecondary,
     textAlign: 'center',
-    lineHeight: 20,
+    lineHeight: 21,
     maxWidth: 320,
   },
   highlights: {
@@ -213,20 +213,27 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     justifyContent: 'center',
     gap: 8,
-    marginTop: 4,
+    marginTop: 6,
   },
   highlightChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radius.pill,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
-  highlightText: { fontFamily: fonts.bodyBold, fontSize: 11, color: colors.primaryDark },
+  chipInk: { backgroundColor: colors.ink },
+  chipLive: { backgroundColor: colors.live },
+  chipPink: { backgroundColor: colors.pink },
+  highlightText: {
+    fontFamily: fonts.monoBold,
+    fontSize: 11,
+    color: colors.ink,
+    textTransform: 'uppercase',
+  },
+  chipInkText: { color: colors.onInk },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
@@ -238,24 +245,23 @@ const styles = StyleSheet.create({
   },
   modeTrack: {
     flexDirection: 'row',
-    backgroundColor: colors.background,
+    borderWidth: 2,
+    borderColor: colors.border,
     borderRadius: radius.sm,
-    padding: 4,
-    gap: 4,
+    overflow: 'hidden',
     marginBottom: 4,
   },
   modeBtn: {
     flex: 1,
-    paddingVertical: 9,
-    borderRadius: radius.sm - 2,
+    paddingVertical: 10,
     alignItems: 'center',
+    backgroundColor: colors.surface,
   },
   modeBtnActive: {
-    backgroundColor: colors.surface,
-    ...shadows.card,
+    backgroundColor: colors.ink,
   },
-  modeText: { fontFamily: fonts.bodyBold, fontSize: 13, color: colors.textMuted },
-  modeTextActive: { color: colors.text },
+  modeText: { fontFamily: fonts.bodyHeavy, fontSize: 14, color: colors.text },
+  modeTextActive: { color: colors.onInk },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -281,13 +287,33 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   error: { fontFamily: fonts.bodySemi, color: colors.danger, fontSize: 13, flex: 1 },
+  // Main button as in the mockup: ink, uppercase, with a hard pink shadow.
   button: {
-    backgroundColor: colors.primary,
-    paddingVertical: 14,
-    borderRadius: radius.sm,
+    backgroundColor: colors.ink,
+    paddingVertical: 16,
+    borderRadius: radius.md,
+    borderWidth: 2,
+    borderColor: colors.border,
     alignItems: 'center',
-    marginTop: 4,
+    marginTop: 6,
+    marginRight: 5,
+    ...Platform.select({
+      web: { boxShadow: `5px 5px 0 ${colors.pink}` },
+      ios: {
+        shadowColor: colors.pink,
+        shadowOffset: { width: 5, height: 5 },
+        shadowOpacity: 1,
+        shadowRadius: 0,
+      },
+      default: {},
+    }),
   },
   buttonDisabled: { opacity: 0.7 },
-  buttonText: { fontFamily: fonts.bodyBold, color: '#FFFFFF', fontSize: 15 },
+  buttonText: {
+    fontFamily: fonts.bodyHeavy,
+    color: colors.onInk,
+    fontSize: 17,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
 });

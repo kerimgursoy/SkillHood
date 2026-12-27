@@ -227,23 +227,53 @@ export const ProfileScreen: React.FC = () => {
         </View>
       )}
 
+      {/* Design D: who you are, as a note pinned to the board. */}
+      <View style={styles.profileNote}>
+        <View style={styles.noteTape} />
+        <View style={styles.noteTop}>
+          <Avatar uri={currentUser?.avatar_url} name={currentUser?.username} size={68} />
+          <View style={styles.noteInfo}>
+            <Text style={styles.noteName}>@{currentUser?.username}</Text>
+            {currentUser?.bio ? <Text style={styles.noteBio}>{currentUser.bio}</Text> : null}
+            <Text style={styles.noteStats}>
+              ★ {(currentUser?.reputation_score ?? 4).toFixed(2)} · TRUST ×
+              {(currentUser?.reputation_factor ?? 1).toFixed(2)}
+            </Text>
+          </View>
+        </View>
+        <Text style={styles.meta}>Email: {currentUser?.email}</Text>
+        <View style={styles.avatarActions}>
+          <Pressable style={styles.photoBtn} onPress={handlePickAvatar} disabled={uploadingPhoto}>
+            <Ionicons name="camera-outline" size={16} color={colors.text} />
+            <Text style={styles.photoBtnText}>
+              {uploadingPhoto ? 'Uploading...' : currentUser?.avatar_url ? 'Change Photo' : 'Upload Photo'}
+            </Text>
+          </Pressable>
+          {currentUser?.avatar_url ? (
+            <Pressable onPress={handleRemoveAvatar} disabled={uploadingPhoto}>
+              <Text style={styles.removePhotoText}>Remove photo</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+
       <Pressable style={styles.card} onPress={() => navigation.navigate('Exchanges' as never)}>
         <View style={styles.trackHeader}>
           <Text style={styles.cardTitle}>Track Record</Text>
           <Text style={styles.trackLink}>See all in Exchanges ›</Text>
         </View>
         <View style={styles.statRow}>
-          <View style={styles.stat}>
+          <View style={[styles.stat, styles.statDone]}>
+            <Text style={styles.statLabel}>Done</Text>
             <Text style={styles.statValue}>{trackRecord.completed}</Text>
-            <Text style={styles.muted}>completed</Text>
           </View>
           <View style={styles.stat}>
-            <Text style={[styles.statValue, { color: colors.success }]}>{trackRecord.earned.toFixed(2)}</Text>
-            <Text style={styles.muted}>CR earned</Text>
+            <Text style={styles.statLabel}>Earned CR</Text>
+            <Text style={styles.statValue}>{trackRecord.earned.toFixed(2)}</Text>
           </View>
           <View style={styles.stat}>
+            <Text style={styles.statLabel}>Spent CR</Text>
             <Text style={styles.statValue}>{trackRecord.spent.toFixed(2)}</Text>
-            <Text style={styles.muted}>CR spent</Text>
           </View>
         </View>
         <Text style={styles.muted}>
@@ -253,29 +283,7 @@ export const ProfileScreen: React.FC = () => {
       </Pressable>
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Account & Reputation</Text>
-        <View style={styles.avatarRow}>
-          <Avatar uri={currentUser?.avatar_url} name={currentUser?.username} size={64} />
-          <View style={styles.avatarActions}>
-            <Pressable style={styles.photoBtn} onPress={handlePickAvatar} disabled={uploadingPhoto}>
-              <Ionicons name="camera-outline" size={16} color={colors.primary} />
-              <Text style={styles.photoBtnText}>
-                {uploadingPhoto ? 'Uploading...' : currentUser?.avatar_url ? 'Change Photo' : 'Upload Photo'}
-              </Text>
-            </Pressable>
-            {currentUser?.avatar_url ? (
-              <Pressable onPress={handleRemoveAvatar} disabled={uploadingPhoto}>
-                <Text style={styles.removePhotoText}>Remove photo</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        </View>
-        <Text style={styles.meta}>Email: {currentUser?.email}</Text>
-        <Text style={styles.meta}>
-          Reputation Score: ★ {(currentUser?.reputation_score ?? 4).toFixed(2)} • Factor:{' '}
-          {(currentUser?.reputation_factor ?? 1).toFixed(2)}x
-        </Text>
-
+        <Text style={styles.cardTitle}>Edit profile</Text>
         <TextInput
           style={styles.input}
           placeholder="Username"
@@ -418,9 +426,20 @@ const styles = StyleSheet.create({
     gap: 10,
     ...shadows.card,
   },
-  cardTitle: { fontFamily: fonts.bodyBold, fontSize: 16, color: colors.text },
+  cardTitle: {
+    fontFamily: fonts.display,
+    fontSize: 26,
+    color: colors.text,
+    lineHeight: 28,
+    textTransform: 'uppercase',
+  },
   avatarRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 4 },
-  avatarActions: { flex: 1, gap: 6 },
+  avatarActions: {
+    flex: 1,
+    gap: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   prefRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -439,26 +458,46 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: radius.sm,
-    backgroundColor: colors.primarySoft,
+    backgroundColor: colors.surface,
     alignSelf: 'flex-start',
+    borderWidth: 2,
+    borderColor: colors.border,
   },
-  photoBtnText: { fontFamily: fonts.bodyBold, fontSize: 13, color: colors.primary },
+  photoBtnText: {
+    fontFamily: fonts.monoBold,
+    fontSize: 12,
+    color: colors.text,
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+  },
   removePhotoText: { fontFamily: fonts.bodySemi, fontSize: 12, color: colors.textMuted },
   meta: { fontFamily: fonts.body, fontSize: 13, color: colors.textMuted },
   muted: { fontFamily: fonts.body, fontSize: 12, color: colors.textMuted },
   trackHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  trackLink: { fontFamily: fonts.bodyBold, fontSize: 12, color: colors.primary },
+  trackLink: {
+    fontFamily: fonts.monoBold,
+    fontSize: 12,
+    color: colors.text,
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    textDecorationLine: 'underline',
+  },
   statRow: { flexDirection: 'row', gap: spacing.sm },
   stat: {
     flex: 1,
-    alignItems: 'center',
-    paddingVertical: spacing.sm,
+    alignItems: 'flex-start',
+    paddingVertical: 8,
     backgroundColor: colors.surface,
-    borderRadius: radius.sm,
+    borderRadius: 0,
     borderWidth: 2,
     borderColor: colors.border,
+    paddingHorizontal: 10,
   },
-  statValue: { fontFamily: fonts.display, fontSize: 26, color: colors.text },
+  statValue: {
+    fontFamily: fonts.display,
+    fontSize: 28,
+    color: colors.ink,
+  },
   input: { fontFamily: fonts.body,
     borderWidth: 2,
     borderColor: colors.border,
@@ -471,12 +510,20 @@ const styles = StyleSheet.create({
   multiline: { minHeight: 72, textAlignVertical: 'top' },
   error: { fontFamily: fonts.bodySemi, color: colors.danger, fontSize: 12 },
   primaryBtn: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.ink,
     paddingVertical: 12,
     borderRadius: radius.sm,
     alignItems: 'center',
+    borderWidth: 2,
+    borderColor: colors.border,
   },
-  primaryBtnText: { fontFamily: fonts.bodyBold, color: '#FFFFFF', fontSize: 14 },
+  primaryBtnText: {
+    fontFamily: fonts.bodyHeavy,
+    color: colors.onInk,
+    fontSize: 14,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
   listingRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -493,16 +540,32 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: radius.sm,
-    backgroundColor: colors.primarySoft,
+    backgroundColor: colors.surface,
+    borderWidth: 2,
+    borderColor: colors.border,
   },
-  toggleText: { fontFamily: fonts.bodyBold, fontSize: 12, color: colors.primary },
+  toggleText: {
+    fontFamily: fonts.monoBold,
+    fontSize: 12,
+    color: colors.text,
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+  },
   secondaryBtn: {
-    backgroundColor: colors.primarySoft,
+    backgroundColor: colors.surface,
     paddingVertical: 12,
     borderRadius: radius.sm,
     alignItems: 'center',
+    borderWidth: 2,
+    borderColor: colors.border,
   },
-  secondaryBtnText: { fontFamily: fonts.bodyBold, color: colors.primary, fontSize: 13 },
+  secondaryBtnText: {
+    fontFamily: fonts.monoBold,
+    color: colors.text,
+    fontSize: 12,
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+  },
   jsonBox: {
     backgroundColor: colors.ink,
     borderRadius: radius.sm,
@@ -517,18 +580,86 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   outlineDangerBtn: {
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.danger,
     paddingVertical: 12,
     borderRadius: radius.sm,
     alignItems: 'center',
+    borderStyle: 'dashed',
   },
-  outlineDangerText: { fontFamily: fonts.bodyBold, color: colors.danger, fontSize: 13 },
+  outlineDangerText: {
+    fontFamily: fonts.bodyHeavy,
+    color: colors.danger,
+    fontSize: 13,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
   logoutBtn: {
-    backgroundColor: colors.danger,
+    backgroundColor: colors.ink,
     paddingVertical: 12,
     borderRadius: radius.sm,
     alignItems: 'center',
+    borderWidth: 2,
+    borderColor: colors.border,
   },
-  logoutText: { fontFamily: fonts.bodyBold, color: '#FFFFFF', fontSize: 14 },
+  logoutText: {
+    fontFamily: fonts.bodyHeavy,
+    color: colors.onInk,
+    fontSize: 14,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  statDone: {
+    backgroundColor: colors.live,
+  },
+  statLabel: {
+    fontFamily: fonts.monoBold,
+    fontSize: 11,
+    color: colors.ink,
+    textTransform: 'uppercase',
+  },
+  profileNote: {
+    backgroundColor: colors.surface,
+    borderWidth: 2,
+    borderColor: colors.border,
+    padding: spacing.md,
+    gap: 10,
+    marginTop: 8,
+    ...shadows.elevated,
+  },
+  noteTape: {
+    position: 'absolute',
+    top: -10,
+    left: '40%',
+    width: 60,
+    height: 18,
+    backgroundColor: colors.pink,
+    opacity: 0.85,
+    transform: [{ rotate: '-3deg' }],
+  },
+  noteTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  noteInfo: {
+    flex: 1,
+    gap: 3,
+  },
+  noteName: {
+    fontFamily: fonts.bodyHeavy,
+    fontSize: 22,
+    color: colors.text,
+  },
+  noteBio: {
+    fontFamily: fonts.body,
+    fontSize: 14,
+    lineHeight: 19,
+    color: colors.text,
+  },
+  noteStats: {
+    fontFamily: fonts.monoBold,
+    fontSize: 12,
+    color: colors.text,
+  },
 });

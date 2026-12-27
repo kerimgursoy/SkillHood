@@ -1,16 +1,17 @@
 import { Platform, TextStyle, ViewStyle } from 'react-native';
 
 /**
- * Design D · "Neighbourhood Board": ink on paper, green for live sessions and main actions,
- * pink for credits on hold, one colour per skill category.
+ * Design D · "Neighbourhood Board": ink on paper. Ink for main actions and selected items,
+ * green only for live sessions and money coming in, pink for credits on hold and tape,
+ * one colour per skill category.
  * Every key that existed before the redesign is kept, so no screen loses a value.
  */
 export const colors = {
   // brand
-  primary: '#00843F', // main actions (white text 4.9:1)
-  primaryDark: '#00612E',
-  primaryDeep: '#004A23',
-  primarySoft: '#D9F0E0',
+  primary: '#1B1B18', // main actions and selected chips are ink, as in the mockup
+  primaryDark: '#1B1B18',
+  primaryDeep: '#1B1B18',
+  primarySoft: '#ECE7DA', // quiet secondary buttons (darker paper)
   primaryBorder: '#1B1B18',
   // "service task" and secondary links are ink
   secondary: '#1B1B18',
@@ -50,9 +51,9 @@ export const spacing = {
 };
 
 export const radius = {
-  sm: 8,
+  sm: 8, // buttons and inputs
   md: 10,
-  lg: 14,
+  lg: 2, // cards are pinned notes: square corners
   pill: 999,
 };
 
@@ -108,4 +109,13 @@ export function categoryColor(name?: string): string {
   let h = 0;
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
   return FALLBACK_CATEGORY_COLORS[h % FALLBACK_CATEGORY_COLORS.length];
+}
+
+/** A steady colour per person (same name, same colour), for initial avatars. */
+const AVATAR_COLORS = ['#FF7AB6', '#00A05A', '#F08A4B', '#8DB8FF', '#B9A6F2', '#F2C230']; // all readable with ink letters
+export function avatarColor(name?: string): string {
+  const key = (name ?? '').trim().toLowerCase();
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
 }

@@ -23,63 +23,66 @@ export const AppHeader: React.FC<Props> = ({
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
+      {/* Design D: a small top row (who you are, balance, bell) and the screen title on its
+          own line below, so long titles like "What's on the board?" are never cut off. */}
       <View style={styles.container}>
-        <View style={styles.left}>
-          {currentUser && (
-            <Pressable
-              onPress={onProfilePress}
-              hitSlop={6}
-              accessibilityRole="button"
-              accessibilityLabel="Open profile"
-            >
-              <Avatar uri={currentUser.avatar_url} name={currentUser.username} size={34} />
-            </Pressable>
-          )}
-          <View style={styles.titleBlock}>
+        <View style={styles.topRow}>
+          <View style={styles.left}>
+            {currentUser && (
+              <Pressable
+                onPress={onProfilePress}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Open profile"
+              >
+                <Avatar uri={currentUser.avatar_url} name={currentUser.username} size={30} />
+              </Pressable>
+            )}
             <Text style={styles.brandEyebrow}>SKILLHOOD</Text>
-            <Text style={styles.title} numberOfLines={1}>
-              {title}
-            </Text>
+          </View>
+
+          <View style={styles.right}>
+            {currentUser && (
+              <Pressable
+                onPress={onWalletPress}
+                style={styles.walletPill}
+                accessibilityRole="button"
+                accessibilityLabel="Open wallet"
+              >
+                <Ionicons name="wallet" size={14} color={colors.onInk} />
+                <Text style={styles.walletText}>
+                  {currentUser.wallet.available_balance.toFixed(1)} CR
+                </Text>
+              </Pressable>
+            )}
+            {onNotificationsPress && (
+              <Pressable
+                onPress={onNotificationsPress}
+                hitSlop={8}
+                style={styles.bell}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'
+                }
+              >
+                <Ionicons
+                  name={unreadCount > 0 ? 'notifications' : 'notifications-outline'}
+                  size={20}
+                  color={unreadCount > 0 ? colors.primaryDark : colors.text}
+                />
+                {unreadCount > 0 && (
+                  <View style={styles.bellBadge}>
+                    <Text style={styles.bellBadgeText}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
+                  </View>
+                )}
+              </Pressable>
+            )}
           </View>
         </View>
 
-        <View style={styles.right}>
-          {currentUser && (
-            <Pressable
-              onPress={onWalletPress}
-              style={styles.walletPill}
-              accessibilityRole="button"
-              accessibilityLabel="Open wallet"
-            >
-              <Ionicons name="wallet" size={14} color={colors.onInk} />
-              <Text style={styles.walletText}>
-                {currentUser.wallet.available_balance.toFixed(1)} CR
-              </Text>
-            </Pressable>
-          )}
-          {onNotificationsPress && (
-            <Pressable
-              onPress={onNotificationsPress}
-              hitSlop={8}
-              style={styles.bell}
-              accessibilityRole="button"
-              accessibilityLabel={
-                unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'
-              }
-            >
-              <Ionicons
-                name={unreadCount > 0 ? 'notifications' : 'notifications-outline'}
-                size={20}
-                color={unreadCount > 0 ? colors.primaryDark : colors.text}
-              />
-              {unreadCount > 0 && (
-                <View style={styles.bellBadge}>
-                  <Text style={styles.bellBadgeText}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
-                </View>
-              )}
-            </Pressable>
-          )}
-        </View>
+        <Text style={styles.title} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>
+          {title}
+        </Text>
       </View>
     </SafeAreaView>
   );
@@ -92,22 +95,27 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   container: {
+    paddingHorizontal: spacing.md,
+    paddingTop: 6,
+    paddingBottom: 12,
+    gap: 6,
+  },
+  topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingVertical: 10,
     gap: 10,
   },
-  left: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
-  titleBlock: { flex: 1 },
+  left: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
   brandEyebrow: { fontFamily: fonts.monoBold,
     fontSize: 10,
     letterSpacing: 1.1,
     color: colors.textMuted,
   },
   title: { fontFamily: fonts.display,
-    fontSize: 24,
+    fontSize: 34,
+    lineHeight: 34,
+    paddingTop: 2,
     color: colors.text,
     textTransform: 'uppercase',
   },

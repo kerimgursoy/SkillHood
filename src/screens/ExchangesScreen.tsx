@@ -16,8 +16,9 @@ import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { useApp } from '../context/AppContext';
 import { RatingModal, RatingTarget } from '../components/RatingModal';
+import { StepTrail } from '../components/StepTrail';
 import { LiveSession, ServiceRequest, ServiceStatus } from '../types/models';
-import { colors, radius, shadows, spacing, fonts } from '../theme/theme';
+import { categoryColor, colors, radius, shadows, spacing, fonts } from '../theme/theme';
 import { formatDate, formatDateTimeWithZone } from '../utils/datetime';
 import { friendlyDeliverableLabel, isUploadedDeliverableUrl, resolveUploadUrl } from '../utils/fileUpload';
 import { MEETING_URL_HELP, meetingProviderName } from '../utils/meetingUrl';
@@ -29,6 +30,7 @@ export const ExchangesScreen: React.FC = () => {
     currentUser,
     users,
     listings,
+    categories,
     liveSessions,
     serviceRequests,
     ratings,
@@ -112,6 +114,23 @@ export const ExchangesScreen: React.FC = () => {
   const getListingTitle = (skillId: string, sentTitle?: string) =>
     sentTitle ?? listings.find((l) => l._id === skillId)?.title ?? 'Skill Exchange';
 
+  // The skill's category gives each exchange its colour and letter (design D).
+  const getCategoryName = (skillId: string) => {
+    const listing = listings.find((l) => l._id === skillId);
+    return categories.find((c) => c._id === listing?.category_id)?.name;
+  };
+  const renderTitleRow = (skillId: string, sentTitle?: string) => {
+    const name = getCategoryName(skillId);
+    return (
+      <View style={styles.titleRow}>
+        <View style={[styles.catDot, { backgroundColor: categoryColor(name) }]}>
+          <Text style={styles.catDotText}>{(name ?? '•').charAt(0).toUpperCase()}</Text>
+        </View>
+        <Text style={[styles.title, styles.titleFlex]}>{getListingTitle(skillId, sentTitle)}</Text>
+      </View>
+    );
+  };
+
   const renderLiveItem = ({ item }: { item: LiveSession }) => {
     const isTeacher = item.teacher_id === currentUser?._id;
     const counterpartyId = isTeacher ? item.learner_id : item.teacher_id;
@@ -128,13 +147,24 @@ export const ExchangesScreen: React.FC = () => {
           <Text style={styles.credits}>{item.agreed_credits.toFixed(2)} CR</Text>
         </View>
 
-        <Text style={styles.title}>{getListingTitle(item.skill_id, item.skill_title)}</Text>
+        {renderTitleRow(item.skill_id, item.skill_title)}
         <Text style={styles.meta}>
           Teacher: @{getUserName(item.teacher_id)} • Learner: @{getUserName(item.learner_id)}
         </Text>
-        <Text style={styles.meta}>
-          {formatDateTimeWithZone(item.scheduled_start)} • {item.duration_minutes} min
-        </Text>
+
+        <StepTrail
+          color={categoryColor(getCategoryName(item.skill_id))}
+          steps={[
+            { label: 'Booked', detail: `${item.agreed_credits.toFixed(2)} CR held` },
+            {
+              label: 'Meet',
+              detail: `${formatDateTimeWithZone(item.scheduled_start)} · ${item.duration_minutes} min`,
+            },
+            { label: 'Done', detail: 'both confirm, teacher is paid' },
+          ]}
+          done={item.status === 'COMPLETED' ? 3 : started ? 2 : 1}
+          stoppedLabel={item.status === 'CANCELLED' ? 'Cancelled · credits refunded' : undefined}
+        />
 
         {item.status === 'SCHEDULED' && (
           <View style={styles.meetingBox}>
@@ -398,11 +428,32 @@ export const ExchangesScreen: React.FC = () => {
           <Text style={styles.credits}>{item.agreed_credits.toFixed(2)} CR</Text>
         </View>
 
-        <Text style={styles.title}>{getListingTitle(item.skill_id, item.skill_title)}</Text>
+        {renderTitleRow(item.skill_id, item.skill_title)}
         <Text style={styles.meta}>
           Requester: @{getUserName(item.requester_id)} • Provider: @{getUserName(item.provider_id)}
           {item.deadline ? ` • Due ${formatDate(item.deadline)}` : ''}
         </Text>
+
+        <StepTrail
+          color={categoryColor(getCategoryName(item.skill_id))}
+          steps={[
+            { label: 'Requested', detail: `${item.agreed_credits.toFixed(2)} CR held` },
+            { label: 'Accepted' },
+            { label: 'In progress' },
+            { label: 'Delivered' },
+            { label: 'Paid' },
+          ]}
+          done={
+            settled
+              ? 5
+              : ({ REQUESTED: 1, ACCEPTED: 2, IN_PROGRESS: 3, COMPLETED: 4 } as Record<string, number>)[
+                  item.status
+                ] ?? 1
+          }
+          stoppedLabel={
+            cancelled ? 'Cancelled · credits refunded' : disputed ? 'Problem reported · on hold' : undefined
+          }
+        />
         <Text style={styles.body}>{item.description}</Text>
         <Text style={styles.meta}>{statusHint}</Text>
 
@@ -744,6 +795,18 @@ const styles = StyleSheet.create({
   },
   credits: { fontFamily: fonts.monoBold, fontSize: 15, color: colors.text },
   title: { fontFamily: fonts.bodyHeavy, fontSize: 18, color: colors.text },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  titleFlex: { flex: 1 },
+  catDot: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  catDotText: { fontFamily: fonts.bodyHeavy, fontSize: 14, color: '#FFFFFF' },
   meta: { fontFamily: fonts.body, fontSize: 12, color: colors.textMuted },
   body: { fontFamily: fonts.body, fontSize: 13, color: colors.text, lineHeight: 19 },
   note: { fontFamily: fonts.bodySemi, fontSize: 12, color: colors.secondary },
@@ -804,18 +867,26 @@ const styles = StyleSheet.create({
   },
   joinBtnText: { fontFamily: fonts.bodyHeavy, color: colors.ink, fontSize: 14, textTransform: 'uppercase' },
   confirmRow: { flexDirection: 'row', gap: 8, marginTop: 2 },
-  chip: { fontFamily: fonts.bodyBold,
+  chip: {
+    fontFamily: fonts.monoBold,
     fontSize: 11,
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: radius.sm,
-    backgroundColor: colors.background,
-    color: colors.textMuted,
+    borderRadius: 0,
+    backgroundColor: colors.surface,
+    color: colors.text,
+    textTransform: 'uppercase',
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    overflow: 'hidden',
   },
-  chipDone: { backgroundColor: colors.successSoft, color: colors.success },
+  chipDone: {
+    backgroundColor: colors.live,
+    color: colors.ink,
+  },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   primaryBtn: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.ink,
     borderWidth: 2,
     borderColor: colors.border,
     paddingVertical: 10,
@@ -823,7 +894,13 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     alignItems: 'center',
   },
-  primaryBtnText: { fontFamily: fonts.bodyBold, color: '#FFFFFF', fontSize: 13 },
+  primaryBtnText: {
+    fontFamily: fonts.bodyHeavy,
+    color: colors.onInk,
+    fontSize: 13,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
   secondaryBtn: {
     backgroundColor: colors.surface,
     borderWidth: 2,
@@ -843,7 +920,13 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     alignItems: 'center',
   },
-  dangerBtnText: { fontFamily: fonts.bodyBold, color: colors.danger, fontSize: 12 },
+  dangerBtnText: {
+    fontFamily: fonts.bodyHeavy,
+    color: colors.danger,
+    fontSize: 12,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
   linkBtn: { alignSelf: 'flex-start', paddingVertical: 4 },
   linkBtnText: { fontFamily: fonts.bodyBold, fontSize: 12, color: colors.secondary },
   editBox: { gap: 8, padding: 10, backgroundColor: colors.background, borderRadius: radius.sm },
