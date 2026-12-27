@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { AppNotification } from '../types/models';
-import { colors, radius, shadows, spacing } from '../theme/theme';
+import { colors, radius, shadows, spacing, fonts } from '../theme/theme';
 import { formatRelative } from '../utils/datetime';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -161,10 +161,10 @@ const styles = StyleSheet.create({
     width: '100%',
     alignSelf: 'center',
   },
-  summary: { fontSize: 13, fontWeight: '700', color: colors.textMuted },
-  readAll: { fontSize: 13, fontWeight: '700', color: colors.primary },
+  summary: { fontFamily: fonts.bodyBold, fontSize: 13, color: colors.textMuted },
+  readAll: { fontFamily: fonts.bodyBold, fontSize: 13, color: colors.primary },
   errorBanner: { backgroundColor: colors.dangerSoft, paddingHorizontal: spacing.md, paddingVertical: 10 },
-  errorText: { color: colors.danger, fontSize: 13, fontWeight: '600' },
+  errorText: { fontFamily: fonts.bodySemi, color: colors.danger, fontSize: 13 },
   list: {
     padding: spacing.md,
     gap: 10,
@@ -179,7 +179,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     padding: 14,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.border,
     ...shadows.card,
   },
@@ -195,12 +195,12 @@ const styles = StyleSheet.create({
   iconWrapUnread: { backgroundColor: colors.surface },
   body: { flex: 1, gap: 4 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  title: { flex: 1, fontSize: 14, fontWeight: '600', color: colors.text },
-  titleUnread: { fontWeight: '800' },
+  title: { fontFamily: fonts.bodySemi, flex: 1, fontSize: 14, color: colors.text },
+  titleUnread: { fontFamily: fonts.bodyHeavy },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.primary },
-  message: { fontSize: 13, color: colors.text, lineHeight: 19 },
-  time: { fontSize: 11, color: colors.textMuted },
+  message: { fontFamily: fonts.body, fontSize: 13, color: colors.text, lineHeight: 19 },
+  time: { fontFamily: fonts.body, fontSize: 11, color: colors.textMuted },
   emptyWrap: { alignItems: 'center', marginTop: 60, gap: 6 },
-  empty: { fontSize: 15, fontWeight: '700', color: colors.text },
-  emptyHint: { fontSize: 13, color: colors.textMuted, textAlign: 'center' },
+  empty: { fontFamily: fonts.bodyBold, fontSize: 15, color: colors.text },
+  emptyHint: { fontFamily: fonts.body, fontSize: 13, color: colors.textMuted, textAlign: 'center' },
 });

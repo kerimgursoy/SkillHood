@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { ValuationBreakdown } from '../types/models';
-import { colors, radius, spacing } from '../theme/theme';
+import { colors, radius, spacing, fonts } from '../theme/theme';
 
 interface Props {
   breakdown: ValuationBreakdown;
@@ -46,9 +46,8 @@ const styles = StyleSheet.create({
     borderColor: colors.primaryBorder,
     gap: 6,
   },
-  title: {
+  title: { fontFamily: fonts.bodyBold,
     fontSize: 13,
-    fontWeight: '700',
     color: colors.primary,
     marginBottom: 4,
   },
@@ -57,13 +56,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  label: { fontSize: 13, color: colors.textMuted },
-  value: { fontSize: 13, fontWeight: '600', color: colors.text },
+  label: { fontFamily: fonts.body, fontSize: 13, color: colors.textMuted },
+  value: { fontFamily: fonts.bodySemi, fontSize: 13, color: colors.text },
   divider: {
     height: 1,
     backgroundColor: colors.primaryBorder,
     marginVertical: 4,
   },
-  totalLabel: { fontSize: 14, fontWeight: '700', color: colors.text },
-  totalValue: { fontSize: 16, fontWeight: '800', color: colors.primary },
+  totalLabel: { fontFamily: fonts.bodyBold, fontSize: 14, color: colors.text },
+  totalValue: { fontFamily: fonts.bodyHeavy, fontSize: 16, color: colors.primary },
 });

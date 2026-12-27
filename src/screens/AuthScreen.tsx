@@ -13,7 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
-import { colors, radius, shadows, spacing } from '../theme/theme';
+import { colors, radius, shadows, spacing, fonts } from '../theme/theme';
 
 export const AuthScreen: React.FC = () => {
   const { login, register } = useApp();
@@ -196,13 +196,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     ...shadows.elevated,
   },
-  brand: {
+  brand: { fontFamily: fonts.bodyHeavy,
     fontSize: 30,
-    fontWeight: '800',
     color: colors.text,
     letterSpacing: -0.6,
   },
-  tagline: {
+  tagline: { fontFamily: fonts.body,
     fontSize: 14,
     color: colors.textMuted,
     textAlign: 'center',
@@ -227,12 +226,12 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: radius.pill,
   },
-  highlightText: { fontSize: 11, fontWeight: '700', color: colors.primaryDark },
+  highlightText: { fontFamily: fonts.bodyBold, fontSize: 11, color: colors.primaryDark },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
     padding: spacing.lg,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.border,
     gap: 12,
     ...shadows.card,
@@ -255,19 +254,19 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     ...shadows.card,
   },
-  modeText: { fontSize: 13, fontWeight: '700', color: colors.textMuted },
+  modeText: { fontFamily: fonts.bodyBold, fontSize: 13, color: colors.textMuted },
   modeTextActive: { color: colors.text },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.border,
     borderRadius: radius.sm,
     paddingHorizontal: 12,
     backgroundColor: colors.surfaceSubtle,
   },
-  input: {
+  input: { fontFamily: fonts.body,
     flex: 1,
     paddingVertical: 12,
     fontSize: 15,
@@ -281,7 +280,7 @@ const styles = StyleSheet.create({
     padding: 10,
     borderRadius: radius.sm,
   },
-  error: { color: colors.danger, fontSize: 13, fontWeight: '600', flex: 1 },
+  error: { fontFamily: fonts.bodySemi, color: colors.danger, fontSize: 13, flex: 1 },
   button: {
     backgroundColor: colors.primary,
     paddingVertical: 14,
@@ -290,5 +289,5 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   buttonDisabled: { opacity: 0.7 },
-  buttonText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
+  buttonText: { fontFamily: fonts.bodyBold, color: '#FFFFFF', fontSize: 15 },
 });

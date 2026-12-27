@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, Tex
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { ExchangeType } from '../types/models';
-import { colors, radius, shadows, spacing } from '../theme/theme';
+import { colors, radius, shadows, spacing, fonts } from '../theme/theme';
 
 export interface RatingTarget {
   rateeId: string;
@@ -123,12 +123,12 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     ...shadows.elevated,
   },
-  title: { fontSize: 19, fontWeight: '800', color: colors.text },
-  subtitle: { fontSize: 13, color: colors.textMuted },
+  title: { fontFamily: fonts.bodyHeavy, fontSize: 19, color: colors.text },
+  subtitle: { fontFamily: fonts.body, fontSize: 13, color: colors.textMuted },
   starsRow: { flexDirection: 'row', justifyContent: 'center', gap: 8, paddingVertical: 4 },
   starBtn: { padding: 4 },
-  input: {
-    borderWidth: 1,
+  input: { fontFamily: fonts.body,
+    borderWidth: 2,
     borderColor: colors.border,
     borderRadius: radius.sm,
     padding: 12,
@@ -137,17 +137,17 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
   multiline: { minHeight: 76, textAlignVertical: 'top' },
-  error: { color: colors.danger, fontSize: 13, fontWeight: '600' },
+  error: { fontFamily: fonts.bodySemi, color: colors.danger, fontSize: 13 },
   actions: { flexDirection: 'row', gap: spacing.sm },
   cancelBtn: {
     flex: 1,
     paddingVertical: 12,
     borderRadius: radius.sm,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.border,
     alignItems: 'center',
   },
-  cancelText: { color: colors.text, fontWeight: '700' },
+  cancelText: { fontFamily: fonts.bodyBold, color: colors.text },
   submitBtn: {
     flex: 2,
     paddingVertical: 12,
@@ -155,5 +155,5 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     alignItems: 'center',
   },
-  submitText: { color: '#FFFFFF', fontWeight: '700' },
+  submitText: { fontFamily: fonts.bodyBold, color: '#FFFFFF' },
 });

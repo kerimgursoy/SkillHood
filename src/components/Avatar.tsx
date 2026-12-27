@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
-import { colors } from '../theme/theme';
+import { colors, fonts } from '../theme/theme';
 import { resolveUploadUrl } from '../utils/fileUpload';
 
 interface Props {
@@ -47,8 +47,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  initial: {
-    fontWeight: '700',
+  initial: { fontFamily: fonts.bodyBold,
     color: colors.primary,
   },
 });

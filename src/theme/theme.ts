@@ -1,28 +1,45 @@
-import { Platform, ViewStyle } from 'react-native';
+import { Platform, TextStyle, ViewStyle } from 'react-native';
 
+/**
+ * Design D · "Neighbourhood Board": ink on paper, green for live sessions and main actions,
+ * pink for credits on hold, one colour per skill category.
+ * Every key that existed before the redesign is kept, so no screen loses a value.
+ */
 export const colors = {
-  primary: '#0D9488',
-  primaryDark: '#0F766E',
-  primaryDeep: '#115E59',
-  primarySoft: '#F0FDFA',
-  primaryBorder: '#99F6E4',
-  secondary: '#4F46E5',
-  secondarySoft: '#EEF2FF',
-  secondaryBorder: '#C7D2FE',
-  outerBg: '#E9EEF2',
-  background: '#F5F7FA',
-  surface: '#FFFFFF',
-  surfaceSubtle: '#F8FAFC',
-  border: '#E2E8F0',
-  text: '#0F172A',
-  textSecondary: '#334155',
-  textMuted: '#64748B',
-  success: '#15803D',
-  successSoft: '#DCFCE7',
-  warning: '#D97706',
-  warningSoft: '#FEF3C7',
-  danger: '#DC2626',
-  dangerSoft: '#FEE2E2',
+  // brand
+  primary: '#00843F', // main actions (white text 4.9:1)
+  primaryDark: '#00612E',
+  primaryDeep: '#004A23',
+  primarySoft: '#D9F0E0',
+  primaryBorder: '#1B1B18',
+  // "service task" and secondary links are ink
+  secondary: '#1B1B18',
+  secondarySoft: '#ECE7DA',
+  secondaryBorder: '#1B1B18',
+  // surfaces
+  outerBg: '#E7E2D4',
+  background: '#F2EEE3', // paper
+  surface: '#FFFDF7', // a pinned note
+  surfaceSubtle: '#F7F3E8',
+  border: '#1B1B18', // ink outlines
+  borderSoft: '#CFCABB', // quiet dividers
+  // text
+  text: '#1B1B18',
+  textSecondary: '#3A372F',
+  textMuted: '#5E5A50', // 6.4:1 on paper
+  // states
+  success: '#00703F',
+  successSoft: '#D4F0DD',
+  warning: '#B3215A', // credits on hold, ratings
+  warningSoft: '#FFD6E8',
+  danger: '#B42318',
+  dangerSoft: '#FBE4E1',
+  // design D extras
+  ink: '#1B1B18',
+  paper: '#F2EEE3',
+  live: '#00A05A', // live-session badge (ink text on it)
+  pink: '#FF7AB6', // tape, "on hold" tiles (ink text on it)
+  onInk: '#F2EEE3',
 };
 
 export const spacing = {
@@ -33,41 +50,62 @@ export const spacing = {
 };
 
 export const radius = {
-  sm: 10,
-  md: 14,
-  lg: 20,
+  sm: 8,
+  md: 10,
+  lg: 14,
   pill: 999,
 };
 
-const cardShadow: ViewStyle =
-  Platform.select({
-    web: {
-      boxShadow: '0 2px 12px rgba(15, 23, 42, 0.05)',
-    } as ViewStyle,
-    default: {
-      shadowColor: '#0F172A',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.06,
-      shadowRadius: 8,
-      elevation: 2,
-    },
-  }) ?? {};
+/** Font families loaded in App.tsx (files in assets/fonts). */
+export const fonts = {
+  display: 'ArchivoNarrow_700Bold', // condensed headings
+  body: 'Archivo_400Regular',
+  bodySemi: 'Archivo_600SemiBold',
+  bodyBold: 'Archivo_700Bold',
+  bodyHeavy: 'Archivo_800ExtraBold',
+  mono: 'IBMPlexMono_500Medium', // prices, receipts, small labels
+  monoBold: 'IBMPlexMono_600SemiBold',
+};
 
-const elevatedShadow: ViewStyle =
+/** Ready-made text styles for the redesign. */
+export const type: Record<'screenTitle' | 'label' | 'price', TextStyle> = {
+  screenTitle: { fontFamily: fonts.display, fontSize: 34, textTransform: 'uppercase', color: colors.text },
+  label: { fontFamily: fonts.monoBold, fontSize: 12, letterSpacing: 0.4, textTransform: 'uppercase', color: colors.text },
+  price: { fontFamily: fonts.monoBold, fontSize: 15, color: colors.text },
+};
+
+// Hard offset "printed" shadow. Android cannot draw a hard shadow, so it relies on the ink border.
+const hardShadow = (offset: number): ViewStyle =>
   Platform.select({
-    web: {
-      boxShadow: '0 8px 24px rgba(15, 23, 42, 0.09)',
-    } as ViewStyle,
-    default: {
-      shadowColor: '#0F172A',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.1,
-      shadowRadius: 12,
-      elevation: 4,
+    web: { boxShadow: `${offset}px ${offset}px 0 ${colors.ink}` } as ViewStyle,
+    ios: {
+      shadowColor: colors.ink,
+      shadowOffset: { width: offset, height: offset },
+      shadowOpacity: 1,
+      shadowRadius: 0,
     },
+    default: {},
   }) ?? {};
 
 export const shadows = {
-  card: cardShadow,
-  elevated: elevatedShadow,
+  card: hardShadow(4),
+  elevated: hardShadow(5),
 };
+
+/** One colour per skill category, so a listing's category is visible at a glance. */
+const CATEGORY_COLORS: Record<string, string> = {
+  programming: '#00843F',
+  music: '#E0560E',
+  language: '#1F5FD1',
+  design: '#6B5BB5',
+  gardening: '#7A6A12',
+};
+const FALLBACK_CATEGORY_COLORS = ['#0E7C86', '#A23B72', '#3D5A80', '#8A5A00'];
+
+export function categoryColor(name?: string): string {
+  const key = (name ?? '').trim().toLowerCase();
+  if (CATEGORY_COLORS[key]) return CATEGORY_COLORS[key];
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  return FALLBACK_CATEGORY_COLORS[h % FALLBACK_CATEGORY_COLORS.length];
+}

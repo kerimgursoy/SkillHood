@@ -13,7 +13,7 @@ import { useApp } from '../context/AppContext';
 import { calculateCreditValuation, getTierMultiplier } from '../engine/creditReputation';
 import { ValuationBreakdownCard } from '../components/ValuationBreakdownCard';
 import { SkillTier, Transaction } from '../types/models';
-import { colors, radius, shadows, spacing } from '../theme/theme';
+import { colors, radius, shadows, spacing, fonts } from '../theme/theme';
 import { formatDate } from '../utils/datetime';
 
 const DEMAND_PRESETS = [0.7, 1.0, 1.4, 2.0, 3.0]; // 3.0 -> tavan 2.5'e sıkıştırılır
@@ -115,14 +115,14 @@ export const WalletScreen: React.FC = () => {
         </Pressable>
       )}
       <View style={styles.balanceGrid}>
-        <View style={styles.balanceCard}>
+        <View style={[styles.balanceCard, styles.availableCard]}>
           <Text style={styles.balanceLabel}>Available</Text>
           <Text style={styles.balanceValue}>
             {(currentUser?.wallet.available_balance ?? 0).toFixed(2)} CR
           </Text>
         </View>
-        <View style={styles.balanceCard}>
-          <Text style={styles.balanceLabel}>In Escrow</Text>
+        <View style={[styles.balanceCard, styles.escrowCard]}>
+          <Text style={styles.balanceLabel}>On hold (escrow)</Text>
           <Text style={[styles.balanceValue, styles.escrowValue]}>
             {(currentUser?.wallet.escrow_balance ?? 0).toFixed(2)} CR
           </Text>
@@ -215,8 +215,8 @@ export const WalletScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  errorBox: { backgroundColor: '#FEE2E2', borderRadius: radius.sm, padding: spacing.md, gap: 4 },
-  errorText: { color: colors.danger, fontSize: 13, fontWeight: '600' },
+  errorBox: { backgroundColor: colors.dangerSoft, borderRadius: radius.sm, padding: spacing.md, gap: 4 },
+  errorText: { fontFamily: fonts.bodySemi, color: colors.danger, fontSize: 13 },
   content: {
     padding: spacing.md,
     gap: spacing.lg,
@@ -228,53 +228,55 @@ const styles = StyleSheet.create({
   balanceCard: {
     flex: 1,
     backgroundColor: colors.surface,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     padding: spacing.md,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.border,
     gap: 4,
     ...shadows.card,
   },
-  balanceLabel: { fontSize: 12, color: colors.textMuted, fontWeight: '600' },
-  balanceValue: { fontSize: 22, fontWeight: '800', color: colors.primary },
-  escrowValue: { color: colors.warning },
+  availableCard: { backgroundColor: colors.live }, // the green "card"
+  escrowCard: { backgroundColor: colors.pink }, // pink always means "on hold"
+  balanceLabel: { fontFamily: fonts.monoBold, fontSize: 12, color: colors.ink, textTransform: 'uppercase' },
+  balanceValue: { fontFamily: fonts.display, fontSize: 34, color: colors.ink },
+  escrowValue: { color: colors.ink },
   section: {
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     padding: spacing.md,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.border,
     gap: 10,
     ...shadows.card,
   },
-  sectionTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
-  hint: { fontSize: 12, color: colors.textMuted },
+  sectionTitle: { fontFamily: fonts.bodyBold, fontSize: 16, color: colors.text },
+  hint: { fontFamily: fonts.body, fontSize: 12, color: colors.textMuted },
   pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   pill: {
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: radius.pill,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.border,
     backgroundColor: colors.background,
   },
   pillActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  pillText: { fontSize: 12, fontWeight: '600', color: colors.textMuted },
+  pillText: { fontFamily: fonts.bodySemi, fontSize: 12, color: colors.textMuted },
   pillTextActive: { color: '#FFFFFF' },
   txList: { gap: 8 },
   txCard: {
     padding: 12,
     borderRadius: radius.sm,
     backgroundColor: colors.background,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.border,
     gap: 4,
   },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  txType: { fontSize: 12, fontWeight: '700', color: colors.text },
-  txAmount: { fontSize: 14, fontWeight: '800' },
+  txType: { fontFamily: fonts.bodyBold, fontSize: 12, color: colors.text },
+  txAmount: { fontFamily: fonts.bodyHeavy, fontSize: 14 },
   creditIn: { color: colors.success },
   creditOut: { color: colors.danger },
-  txMeta: { fontSize: 11, color: colors.textMuted },
-  empty: { color: colors.textMuted, fontSize: 13 },
-});
+  txMeta: { fontFamily: fonts.body, fontSize: 11, color: colors.textMuted },
+  empty: { fontFamily: fonts.body, color: colors.textMuted, fontSize: 13 },
+});

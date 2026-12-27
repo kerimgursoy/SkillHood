@@ -18,7 +18,7 @@ import { WalletScreen } from '../screens/WalletScreen';
 import { ScheduleScreen } from '../screens/ScheduleScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
 import { NotificationsScreen } from '../screens/NotificationsScreen';
-import { colors, radius, shadows } from '../theme/theme';
+import { colors, fonts, radius, shadows } from '../theme/theme';
 import { subscribeToPushEvents } from '../utils/pushNotifications';
 
 const Stack = createNativeStackNavigator();
@@ -50,17 +50,17 @@ const MainTabs: React.FC = () => {
             onProfilePress={() => navigation.navigate('Profile')}
           />
         ),
-        tabBarActiveTintColor: colors.primaryDark,
-        tabBarInactiveTintColor: colors.textMuted,
+        tabBarActiveTintColor: colors.pink,
+        tabBarInactiveTintColor: '#CFCABB',
         tabBarHideOnKeyboard: Platform.OS !== 'web',
         tabBarStyle: {
-          backgroundColor: colors.surface,
-          borderTopColor: colors.border,
+          backgroundColor: colors.ink,
+          borderTopColor: colors.ink,
           height: 56 + bottomPad,
           paddingBottom: bottomPad,
           paddingTop: 6,
         },
-        tabBarLabelStyle: { fontSize: 11, fontWeight: '700' },
+        tabBarLabelStyle: { fontSize: 12, fontFamily: fonts.display, textTransform: 'uppercase' },
         tabBarIcon: ({ color, focused }) => {
           const icon = TAB_ICONS[route.name];
           return (
@@ -75,11 +75,21 @@ const MainTabs: React.FC = () => {
         },
       })}
     >
-      <Tab.Screen name="Explore" component={ExploreScreen} options={{ title: 'Marketplace' }} />
-      <Tab.Screen name="Exchanges" component={ExchangesScreen} options={{ title: 'Exchanges' }} />
+      {/* Route names stay the same (push-notification taps and screens navigate by them);
+          only the visible titles and tab labels follow design D. */}
+      <Tab.Screen
+        name="Explore"
+        component={ExploreScreen}
+        options={{ title: "What's on the board?", tabBarLabel: 'Explore' }}
+      />
+      <Tab.Screen
+        name="Exchanges"
+        component={ExchangesScreen}
+        options={{ title: 'Your exchanges', tabBarLabel: 'Swaps' }}
+      />
       <Tab.Screen name="Wallet" component={WalletScreen} options={{ title: 'Wallet' }} />
       <Tab.Screen name="Schedule" component={ScheduleScreen} options={{ title: 'Schedule' }} />
-      <Tab.Screen name="Profile" component={ProfileScreen} options={{ title: 'Profile' }} />
+      <Tab.Screen name="Profile" component={ProfileScreen} options={{ title: 'Me', tabBarLabel: 'Me' }} />
     </Tab.Navigator>
   );
 };
@@ -130,9 +140,9 @@ export const RootNavigator: React.FC = () => {
                   options={{
                     headerShown: true,
                     title: 'Notifications',
-                    headerStyle: { backgroundColor: colors.surface },
+                    headerStyle: { backgroundColor: colors.background },
                     headerTintColor: colors.text,
-                    headerTitleStyle: { fontWeight: '800', fontSize: 18 },
+                    headerTitleStyle: { fontFamily: fonts.display, fontSize: 22 },
                     headerShadowVisible: false,
                   }}
                 />
@@ -172,6 +182,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
   },
   tabIconPillActive: {
-    backgroundColor: colors.primarySoft,
+    backgroundColor: 'rgba(255, 122, 182, 0.18)',
   },
 });

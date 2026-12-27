@@ -15,7 +15,7 @@ import { useApp } from '../context/AppContext';
 import { Avatar } from '../components/Avatar';
 import { CreateListingModal, ListingDetailModal } from '../components/ExploreModals';
 import { ExchangeType, SkillListing, SkillTier } from '../types/models';
-import { colors, radius, shadows, spacing } from '../theme/theme';
+import { categoryColor, colors, radius, shadows, spacing, fonts } from '../theme/theme';
 
 type TypeFilter = 'ALL' | ExchangeType;
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -72,7 +72,7 @@ export const ExploreScreen: React.FC = () => {
     setTimeout(() => setBanner((cur) => (cur === msg ? null : cur)), 4000);
   };
 
-  const renderCard = ({ item }: { item: SkillListing }) => {
+  const renderCard = ({ item, index }: { item: SkillListing; index: number }) => {
     const provider = users.find((u) => u._id === item.user_id);
     const category = categories.find((c) => c._id === item.category_id);
     const valuation = getListingValuation(item);
@@ -84,20 +84,25 @@ export const ExploreScreen: React.FC = () => {
         style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
         onPress={() => setSelectedListing(item)}
       >
+        {/* decorative tape strip, like a note pinned to the board */}
+        <View
+          pointerEvents="none"
+          style={[styles.tape, { left: `${30 + ((index * 23) % 40)}%`, backgroundColor: index % 2 ? colors.live : colors.pink }]}
+        />
         <View style={styles.cardHeader}>
           <View style={styles.badgeGroup}>
             <View style={[styles.typeBadge, isLive ? styles.liveBadge : styles.serviceBadge]}>
               <Ionicons
                 name={isLive ? 'videocam' : 'briefcase'}
                 size={12}
-                color={isLive ? colors.primaryDark : colors.secondary}
+                color={isLive ? colors.ink : colors.onInk}
               />
               <Text style={[styles.typeText, isLive ? styles.liveText : styles.serviceText]}>
                 {isLive ? 'Live Session' : 'Service Task'}
               </Text>
             </View>
             <View style={styles.catTag}>
-              <Ionicons name={catIcon} size={11} color={colors.textMuted} />
+              <Ionicons name={catIcon} size={11} color={categoryColor(category?.name)} />
               <Text style={styles.catTagText}>{category?.name ?? 'Skill'}</Text>
             </View>
           </View>
@@ -123,7 +128,7 @@ export const ExploreScreen: React.FC = () => {
 
           <View style={styles.footerRight}>
             <View style={styles.ratingBadge}>
-              <Ionicons name="star" size={12} color={colors.warning} />
+              <Ionicons name="star" size={12} color={colors.ink} />
               <Text style={styles.ratingText}>
                 {provider?.reputation_score?.toFixed(1) ?? '4.0'}
               </Text>
@@ -170,8 +175,8 @@ export const ExploreScreen: React.FC = () => {
         <View style={styles.filterRow}>
           {([
             { key: 'ALL', label: 'All' },
-            { key: 'LIVE', label: 'Live 1-on-1' },
-            { key: 'SERVICE', label: 'Service Tasks' },
+            { key: 'LIVE', label: 'Live sessions' },
+            { key: 'SERVICE', label: 'Service tasks' },
           ] as { key: TypeFilter; label: string }[]).map((opt) => (
             <Pressable
               key={opt.key}
@@ -193,7 +198,7 @@ export const ExploreScreen: React.FC = () => {
             <Ionicons
               name="apps-outline"
               size={13}
-              color={categoryFilter === 'ALL' ? colors.primaryDark : colors.textMuted}
+              color={categoryFilter === 'ALL' ? colors.onInk : colors.textMuted}
             />
             <Text style={[styles.catText, categoryFilter === 'ALL' && styles.catTextActive]}>
               All Categories
@@ -210,7 +215,7 @@ export const ExploreScreen: React.FC = () => {
                 <Ionicons
                   name={CATEGORY_ICONS[cat.name] ?? 'sparkles-outline'}
                   size={13}
-                  color={active ? colors.primaryDark : colors.textMuted}
+                  color={active ? colors.onInk : categoryColor(cat.name)}
                 />
                 <Text style={[styles.catText, active && styles.catTextActive]}>{cat.name}</Text>
               </Pressable>
@@ -282,14 +287,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
   },
-  bannerText: { color: colors.success, fontSize: 13, fontWeight: '600', flex: 1 },
+  bannerText: { fontFamily: fonts.bodySemi, color: colors.success, fontSize: 13, flex: 1 },
   topControls: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.background,
     paddingHorizontal: spacing.md,
     paddingTop: 12,
     paddingBottom: 12,
     gap: 10,
-    borderBottomWidth: 1,
+    borderBottomWidth: 2,
     borderBottomColor: colors.border,
   },
   searchRow: { flexDirection: 'row', gap: 8 },
@@ -298,35 +303,37 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
+    backgroundColor: colors.surface,
+    borderWidth: 2,
     borderColor: colors.border,
-    borderRadius: radius.md,
+    borderRadius: radius.sm,
     paddingHorizontal: 12,
   },
-  searchInput: { flex: 1, paddingVertical: 10, fontSize: 14, color: colors.text },
+  searchInput: { fontFamily: fonts.body, flex: 1, paddingVertical: 10, fontSize: 14, color: colors.text },
   addBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 14,
-    borderRadius: radius.md,
+    borderRadius: radius.sm,
     backgroundColor: colors.primary,
+    borderWidth: 2,
+    borderColor: colors.border,
     justifyContent: 'center',
   },
-  addBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
-  filterRow: { flexDirection: 'row', gap: 8 },
-  chip: {
-    paddingHorizontal: 13,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
+  addBtnText: { fontFamily: fonts.bodyBold, color: '#FFFFFF', fontSize: 13 },
+  filterRow: {
+    flexDirection: 'row',
+    borderWidth: 2,
     borderColor: colors.border,
+    borderRadius: radius.sm,
+    overflow: 'hidden',
+    backgroundColor: colors.surface,
   },
-  chipActive: { backgroundColor: colors.text, borderColor: colors.text },
-  chipText: { fontSize: 12, fontWeight: '700', color: colors.textMuted },
-  chipTextActive: { color: '#FFFFFF' },
+  chip: { flex: 1, alignItems: 'center', paddingVertical: 9 },
+  chipActive: { backgroundColor: colors.ink },
+  chipText: { fontFamily: fonts.bodyHeavy, fontSize: 13, color: colors.text },
+  chipTextActive: { color: colors.onInk },
   catRow: { gap: 8 },
   catChip: {
     flexDirection: 'row',
@@ -335,28 +342,36 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: radius.pill,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
+    backgroundColor: colors.surface,
+    borderWidth: 2,
     borderColor: colors.border,
   },
-  catChipActive: { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
-  catText: { fontSize: 12, fontWeight: '600', color: colors.textMuted },
-  catTextActive: { color: colors.primaryDark, fontWeight: '700' },
-  listContent: { padding: spacing.md, gap: 12, flexGrow: 1 },
-  countHeader: {
+  catChipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
+  catText: { fontFamily: fonts.monoBold, fontSize: 12, color: colors.text, textTransform: 'uppercase' },
+  catTextActive: { fontFamily: fonts.monoBold, color: colors.onInk },
+  listContent: { padding: spacing.md, paddingTop: 18, gap: 18, flexGrow: 1 },
+  countHeader: { fontFamily: fonts.monoBold,
     fontSize: 12,
-    fontWeight: '700',
     color: colors.textMuted,
+    textTransform: 'uppercase',
     marginBottom: -4,
   },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.md,
+    borderRadius: 2,
     padding: spacing.md,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.border,
     gap: 8,
     ...shadows.card,
+  },
+  tape: {
+    position: 'absolute',
+    top: -9,
+    width: 58,
+    height: 16,
+    opacity: 0.85,
+    transform: [{ rotate: '-3deg' }],
   },
   cardPressed: { opacity: 0.94, transform: [{ scale: 0.995 }] },
   cardHeader: {
@@ -370,38 +385,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: radius.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 2,
+    borderWidth: 2.5,
+    borderColor: colors.border,
   },
-  liveBadge: { backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: colors.primaryBorder },
-  serviceBadge: {
-    backgroundColor: colors.secondarySoft,
-    borderWidth: 1,
-    borderColor: colors.secondaryBorder,
-  },
-  typeText: { fontSize: 11, fontWeight: '700' },
-  liveText: { color: colors.primaryDark },
-  serviceText: { color: colors.secondary },
+  liveBadge: { backgroundColor: colors.live },
+  serviceBadge: { backgroundColor: colors.ink },
+  typeText: { fontFamily: fonts.monoBold, fontSize: 11, textTransform: 'uppercase' },
+  liveText: { color: colors.ink },
+  serviceText: { color: colors.onInk },
   catTag: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 8,
+    paddingHorizontal: 4,
     paddingVertical: 4,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surfaceSubtle,
   },
-  catTagText: { fontSize: 11, fontWeight: '600', color: colors.textMuted },
-  pricePill: {
-    backgroundColor: colors.text,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radius.pill,
-  },
-  price: { fontSize: 12, fontWeight: '800', color: '#FFFFFF' },
-  cardTitle: { fontSize: 16, fontWeight: '800', color: colors.text, letterSpacing: -0.2 },
-  cardDesc: { fontSize: 13, color: colors.textMuted, lineHeight: 19 },
+  catTagText: { fontFamily: fonts.bodySemi, fontSize: 12, color: colors.textSecondary },
+  pricePill: { paddingLeft: 6 },
+  price: { fontFamily: fonts.monoBold, fontSize: 15, color: colors.text },
+  cardTitle: { fontFamily: fonts.bodyHeavy, fontSize: 18, color: colors.text, lineHeight: 22 },
+  cardDesc: { fontFamily: fonts.body, fontSize: 13, color: colors.textMuted, lineHeight: 19 },
   cardFooter: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -409,30 +415,29 @@ const styles = StyleSheet.create({
     marginTop: 4,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: colors.background,
+    borderTopColor: colors.borderSoft,
   },
   providerChip: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  providerName: { fontSize: 12, fontWeight: '700', color: colors.text },
-  tierMeta: { fontSize: 11, color: colors.textMuted },
+  providerName: { fontFamily: fonts.bodyBold, fontSize: 12, color: colors.text },
+  tierMeta: { fontFamily: fonts.body, fontSize: 11, color: colors.textMuted },
   footerRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   ratingBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    backgroundColor: colors.warningSoft,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: radius.pill,
+    paddingHorizontal: 2,
   },
-  ratingText: { fontSize: 11, fontWeight: '800', color: colors.warning },
+  ratingText: { fontFamily: fonts.monoBold, fontSize: 12, color: colors.text },
   emptyWrap: { alignItems: 'center', marginTop: 48, gap: 8, paddingHorizontal: spacing.lg },
-  empty: { textAlign: 'center', color: colors.textMuted, fontSize: 14 },
+  empty: { fontFamily: fonts.body, textAlign: 'center', color: colors.textMuted, fontSize: 14 },
   errorBox: {
     backgroundColor: colors.dangerSoft,
     borderRadius: radius.sm,
+    borderWidth: 2,
+    borderColor: colors.danger,
     padding: spacing.md,
     marginBottom: spacing.sm,
   },
-  errorText: { color: colors.danger, fontSize: 13, fontWeight: '600' },
-  errorRetry: { color: colors.danger, fontSize: 12, marginTop: 4, fontWeight: '700' },
+  errorText: { fontFamily: fonts.bodySemi, color: colors.danger, fontSize: 13 },
+  errorRetry: { fontFamily: fonts.bodyBold, color: colors.danger, fontSize: 12, marginTop: 4 },
 });

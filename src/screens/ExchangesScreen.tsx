@@ -17,7 +17,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { useApp } from '../context/AppContext';
 import { RatingModal, RatingTarget } from '../components/RatingModal';
 import { LiveSession, ServiceRequest, ServiceStatus } from '../types/models';
-import { colors, radius, shadows, spacing } from '../theme/theme';
+import { colors, radius, shadows, spacing, fonts } from '../theme/theme';
 import { formatDate, formatDateTimeWithZone } from '../utils/datetime';
 import { friendlyDeliverableLabel, isUploadedDeliverableUrl, resolveUploadUrl } from '../utils/fileUpload';
 import { MEETING_URL_HELP, meetingProviderName } from '../utils/meetingUrl';
@@ -145,7 +145,7 @@ export const ExchangesScreen: React.FC = () => {
                   <Text style={styles.meetingTitle}>{meetingProviderName(item.meeting_url)}</Text>
                 </View>
                 <Pressable style={styles.joinBtn} onPress={() => openLink(item.meeting_url)}>
-                  <Ionicons name="videocam" size={16} color="#FFFFFF" />
+                  <Ionicons name="videocam" size={16} color={colors.ink} />
                   <Text style={styles.joinBtnText}>Join Meeting</Text>
                 </Pressable>
                 <Text style={styles.meetingUrl} numberOfLines={1}>
@@ -282,7 +282,7 @@ export const ExchangesScreen: React.FC = () => {
               })
             }
           >
-            <Ionicons name="star-outline" size={16} color={colors.warning} />
+            <Ionicons name="star-outline" size={16} color={colors.ink} />
             <Text style={styles.rateBtnText}>Leave Aging Reputation Rating</Text>
           </Pressable>
         )}
@@ -565,7 +565,7 @@ export const ExchangesScreen: React.FC = () => {
               })
             }
           >
-            <Ionicons name="star-outline" size={16} color={colors.warning} />
+            <Ionicons name="star-outline" size={16} color={colors.ink} />
             <Text style={styles.rateBtnText}>Leave Aging Reputation Rating</Text>
           </Pressable>
         )}
@@ -632,7 +632,7 @@ export const ExchangesScreen: React.FC = () => {
             onPress={() => setTab('LIVE')}
           >
             <Text style={[styles.segmentText, tab === 'LIVE' && styles.segmentTextActive]}>
-              Live Sessions ({liveSessions.length})
+              Live sessions · {liveSessions.length}
             </Text>
           </Pressable>
           <Pressable
@@ -640,7 +640,7 @@ export const ExchangesScreen: React.FC = () => {
             onPress={() => setTab('SERVICE')}
           >
             <Text style={[styles.segmentText, tab === 'SERVICE' && styles.segmentTextActive]}>
-              Service Tasks ({serviceRequests.length})
+              Service tasks · {serviceRequests.length}
             </Text>
           </Pressable>
         </View>
@@ -687,27 +687,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#DCFCE7',
+    backgroundColor: colors.successSoft,
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
   },
-  bannerText: { color: '#166534', fontSize: 13, fontWeight: '600', flex: 1 },
-  errorBanner: { backgroundColor: '#FEE2E2', paddingHorizontal: spacing.md, paddingVertical: 10 },
-  errorBannerText: { color: colors.danger, fontSize: 13, fontWeight: '600' },
+  bannerText: { fontFamily: fonts.bodySemi, color: colors.success, fontSize: 13, flex: 1 },
+  errorBanner: { backgroundColor: colors.dangerSoft, paddingHorizontal: spacing.md, paddingVertical: 10 },
+  errorBannerText: { fontFamily: fonts.bodySemi, color: colors.danger, fontSize: 13 },
   segmentWrap: {
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
+    backgroundColor: colors.background,
+    borderBottomWidth: 2,
     borderBottomColor: colors.border,
   },
   segmentRow: {
     flexDirection: 'row',
-    padding: 4,
-    gap: 4,
+    overflow: 'hidden',
     borderRadius: radius.sm,
-    backgroundColor: colors.background,
-    borderWidth: 1,
+    backgroundColor: colors.surface,
+    borderWidth: 2,
     borderColor: colors.border,
     maxWidth: 900,
     width: '100%',
@@ -715,30 +714,39 @@ const styles = StyleSheet.create({
   },
   segment: {
     flex: 1,
-    paddingVertical: 9,
-    borderRadius: radius.sm - 2,
+    paddingVertical: 10,
     alignItems: 'center',
   },
-  segmentActive: { backgroundColor: colors.primary },
-  segmentText: { fontSize: 13, fontWeight: '700', color: colors.textMuted },
-  segmentTextActive: { color: '#FFFFFF' },
-  list: { padding: spacing.md, gap: 12, maxWidth: 900, width: '100%', alignSelf: 'center' },
+  segmentActive: { backgroundColor: colors.ink },
+  segmentText: { fontFamily: fonts.monoBold, fontSize: 12, color: colors.text, textTransform: 'uppercase' },
+  segmentTextActive: { color: colors.onInk },
+  list: { padding: spacing.md, gap: 16, maxWidth: 900, width: '100%', alignSelf: 'center' },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.md,
+    borderRadius: 2,
     padding: spacing.md,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.border,
     gap: 8,
     ...shadows.card,
   },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  statusTag: { fontSize: 12, fontWeight: '800', color: colors.primary },
-  credits: { fontSize: 15, fontWeight: '800', color: colors.text },
-  title: { fontSize: 16, fontWeight: '700', color: colors.text },
-  meta: { fontSize: 12, color: colors.textMuted },
-  body: { fontSize: 13, color: colors.text, lineHeight: 19 },
-  note: { fontSize: 12, color: colors.secondary, fontWeight: '600' },
+  // printed "stamp"
+  statusTag: { fontFamily: fonts.monoBold,
+    fontSize: 11,
+    color: colors.warning,
+    borderWidth: 2,
+    borderColor: colors.warning,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    textTransform: 'uppercase',
+    transform: [{ rotate: '-3deg' }],
+  },
+  credits: { fontFamily: fonts.monoBold, fontSize: 15, color: colors.text },
+  title: { fontFamily: fonts.bodyHeavy, fontSize: 18, color: colors.text },
+  meta: { fontFamily: fonts.body, fontSize: 12, color: colors.textMuted },
+  body: { fontFamily: fonts.body, fontSize: 13, color: colors.text, lineHeight: 19 },
+  note: { fontFamily: fonts.bodySemi, fontSize: 12, color: colors.secondary },
   deliverableChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -750,7 +758,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.primaryBorder,
   },
-  url: { flex: 1, fontSize: 12, color: colors.primary, fontWeight: '600' },
+  url: { fontFamily: fonts.bodySemi, flex: 1, fontSize: 12, color: colors.primary },
   uploadFileBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -764,10 +772,9 @@ const styles = StyleSheet.create({
     borderColor: colors.primary,
     backgroundColor: colors.primarySoft,
   },
-  uploadFileText: { fontSize: 12, fontWeight: '700', color: colors.primary },
-  sectionHeader: {
-    fontSize: 13,
-    fontWeight: '800',
+  uploadFileText: { fontFamily: fonts.bodyBold, fontSize: 12, color: colors.primary },
+  sectionHeader: { fontFamily: fonts.monoBold,
+    fontSize: 12,
     color: colors.textMuted,
     textTransform: 'uppercase',
     marginTop: spacing.sm,
@@ -777,27 +784,28 @@ const styles = StyleSheet.create({
     padding: 10,
     borderRadius: radius.sm,
     backgroundColor: colors.background,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.border,
   },
   meetingHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
   flexText: { flex: 1 },
-  meetingTitle: { fontSize: 13, fontWeight: '700', color: colors.text },
-  meetingUrl: { fontSize: 11, color: colors.textMuted },
+  meetingTitle: { fontFamily: fonts.bodyBold, fontSize: 13, color: colors.text },
+  meetingUrl: { fontFamily: fonts.body, fontSize: 11, color: colors.textMuted },
   joinBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: colors.primary,
-    paddingVertical: 10,
+    backgroundColor: colors.live,
+    borderWidth: 2,
+    borderColor: colors.border,
+    paddingVertical: 11,
     borderRadius: radius.sm,
   },
-  joinBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
+  joinBtnText: { fontFamily: fonts.bodyHeavy, color: colors.ink, fontSize: 14, textTransform: 'uppercase' },
   confirmRow: { flexDirection: 'row', gap: 8, marginTop: 2 },
-  chip: {
+  chip: { fontFamily: fonts.bodyBold,
     fontSize: 11,
-    fontWeight: '700',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: radius.sm,
@@ -808,33 +816,39 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   primaryBtn: {
     backgroundColor: colors.primary,
+    borderWidth: 2,
+    borderColor: colors.border,
     paddingVertical: 10,
     paddingHorizontal: 14,
     borderRadius: radius.sm,
     alignItems: 'center',
   },
-  primaryBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
+  primaryBtnText: { fontFamily: fonts.bodyBold, color: '#FFFFFF', fontSize: 13 },
   secondaryBtn: {
-    backgroundColor: colors.primarySoft,
+    backgroundColor: colors.surface,
+    borderWidth: 2,
+    borderColor: colors.border,
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: radius.sm,
     alignItems: 'center',
   },
-  secondaryBtnText: { color: colors.primary, fontWeight: '700', fontSize: 12 },
+  secondaryBtnText: { fontFamily: fonts.monoBold, color: colors.text, fontSize: 12 },
   dangerBtn: {
-    backgroundColor: '#FEE2E2',
+    borderWidth: 2,
+    borderColor: colors.danger,
+    backgroundColor: colors.dangerSoft,
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: radius.sm,
     alignItems: 'center',
   },
-  dangerBtnText: { color: colors.danger, fontWeight: '700', fontSize: 12 },
+  dangerBtnText: { fontFamily: fonts.bodyBold, color: colors.danger, fontSize: 12 },
   linkBtn: { alignSelf: 'flex-start', paddingVertical: 4 },
-  linkBtnText: { fontSize: 12, fontWeight: '700', color: colors.secondary },
+  linkBtnText: { fontFamily: fonts.bodyBold, fontSize: 12, color: colors.secondary },
   editBox: { gap: 8, padding: 10, backgroundColor: colors.background, borderRadius: radius.sm },
-  input: {
-    borderWidth: 1,
+  input: { fontFamily: fonts.body,
+    borderWidth: 2,
     borderColor: colors.border,
     borderRadius: radius.sm,
     padding: 10,
@@ -849,11 +863,11 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 10,
     borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    backgroundColor: '#FFFBEB',
+    borderWidth: 2,
+    borderColor: colors.border,
+    backgroundColor: colors.pink,
     marginTop: 4,
   },
-  rateBtnText: { fontSize: 13, fontWeight: '700', color: colors.warning },
+  rateBtnText: { fontFamily: fonts.monoBold, fontSize: 13, color: colors.ink },
   empty: { textAlign: 'center', color: colors.textMuted, marginTop: 40 },
-});
+});

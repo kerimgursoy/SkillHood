@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, spacing } from '../theme/theme';
+import { colors, radius, spacing, fonts } from '../theme/theme';
 import { formatDate, formatDateTime, sameLocalDay } from '../utils/datetime';
 
 interface Props {
@@ -221,19 +221,19 @@ const Stepper: React.FC<{ label: string; value: string; onUp: () => void; onDown
 );
 
 const styles = StyleSheet.create({
-  label: { fontSize: 12, fontWeight: '700', color: colors.textMuted, marginBottom: 4 },
+  label: { fontFamily: fonts.bodyBold, fontSize: 12, color: colors.textMuted, marginBottom: 4 },
   field: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.border,
     borderRadius: radius.sm,
     paddingHorizontal: 10,
     paddingVertical: 11,
     backgroundColor: colors.background,
   },
-  fieldText: { flex: 1, fontSize: 14, color: colors.text, fontWeight: '600' },
+  fieldText: { fontFamily: fonts.bodySemi, flex: 1, fontSize: 14, color: colors.text },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(15,23,42,0.45)',
@@ -251,16 +251,16 @@ const styles = StyleSheet.create({
   },
   monthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   navBtn: { padding: 4 },
-  monthTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
+  monthTitle: { fontFamily: fonts.bodyBold, fontSize: 16, color: colors.text },
   weekRow: { flexDirection: 'row' },
-  weekday: { flex: 1, textAlign: 'center', fontSize: 12, fontWeight: '700', color: colors.textMuted },
+  weekday: { fontFamily: fonts.bodyBold, flex: 1, textAlign: 'center', fontSize: 12, color: colors.textMuted },
   grid: { gap: 2 },
   cell: { flex: 1, aspectRatio: 1, alignItems: 'center', justifyContent: 'center' },
   dayBubble: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   dayBubbleSelected: { backgroundColor: colors.primary },
-  dayText: { fontSize: 14, color: colors.text },
+  dayText: { fontFamily: fonts.body, fontSize: 14, color: colors.text },
   dayTextDisabled: { color: colors.border },
-  dayTextSelected: { color: '#FFFFFF', fontWeight: '700' },
+  dayTextSelected: { fontFamily: fonts.bodyBold, color: '#FFFFFF' },
   timeRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -270,12 +270,12 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
     paddingTop: 10,
   },
-  colon: { fontSize: 28, fontWeight: '700', color: colors.text, marginTop: 14 },
+  colon: { fontFamily: fonts.bodyBold, fontSize: 28, color: colors.text, marginTop: 14 },
   stepper: { alignItems: 'center', gap: 2 },
-  stepLabel: { fontSize: 11, fontWeight: '700', color: colors.textMuted },
+  stepLabel: { fontFamily: fonts.bodyBold, fontSize: 11, color: colors.textMuted },
   stepBtn: { padding: 4 },
-  stepValue: { fontSize: 28, fontWeight: '700', color: colors.text, minWidth: 48, textAlign: 'center' },
-  preview: { textAlign: 'center', fontSize: 13, fontWeight: '600', color: colors.secondary },
+  stepValue: { fontFamily: fonts.bodyBold, fontSize: 28, color: colors.text, minWidth: 48, textAlign: 'center' },
+  preview: { fontFamily: fonts.bodySemi, textAlign: 'center', fontSize: 13, color: colors.secondary },
   actions: { flexDirection: 'row', gap: 8 },
   cancelBtn: {
     flex: 1,
@@ -284,7 +284,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: colors.background,
   },
-  cancelText: { color: colors.textMuted, fontWeight: '700', fontSize: 14 },
+  cancelText: { fontFamily: fonts.bodyBold, color: colors.textMuted, fontSize: 14 },
   doneBtn: {
     flex: 1,
     paddingVertical: 11,
@@ -292,5 +292,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: colors.primary,
   },
-  doneText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  doneText: { fontFamily: fonts.bodyBold, color: '#FFFFFF', fontSize: 14 },
 });

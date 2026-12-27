@@ -10,7 +10,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { AvailabilitySlot } from '../types/models';
-import { colors, radius, shadows, spacing } from '../theme/theme';
+import { colors, radius, shadows, spacing, fonts } from '../theme/theme';
 import { DateTimeField } from '../components/DateTimeField';
 import { formatRange, nextFullHour } from '../utils/datetime';
 
@@ -130,31 +130,31 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#DCFCE7',
+    backgroundColor: colors.successSoft,
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
   },
-  bannerText: { color: '#166534', fontSize: 13, fontWeight: '600', flex: 1 },
+  bannerText: { fontFamily: fonts.bodySemi, color: colors.success, fontSize: 13, flex: 1 },
   formCard: {
     backgroundColor: colors.surface,
     borderRadius: radius.md,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.border,
     padding: spacing.md,
     gap: 10,
     marginBottom: 4,
     ...shadows.card,
   },
-  title: { fontSize: 16, fontWeight: '700', color: colors.text },
-  hint: { fontSize: 12, color: colors.textMuted },
-  error: { color: colors.danger, fontSize: 12, fontWeight: '600' },
+  title: { fontFamily: fonts.bodyBold, fontSize: 16, color: colors.text },
+  hint: { fontFamily: fonts.body, fontSize: 12, color: colors.textMuted },
+  error: { fontFamily: fonts.bodySemi, color: colors.danger, fontSize: 12 },
   addBtn: {
     backgroundColor: colors.primary,
     paddingVertical: 12,
     borderRadius: radius.sm,
     alignItems: 'center',
   },
-  addBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  addBtnText: { fontFamily: fonts.bodyBold, color: '#FFFFFF', fontSize: 14 },
   list: {
     padding: spacing.md,
     gap: 10,
@@ -169,15 +169,15 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     padding: 14,
     borderRadius: radius.md,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.border,
     ...shadows.card,
   },
   slotInfo: { flex: 1, gap: 4, paddingRight: 8 },
-  slotTime: { fontSize: 14, fontWeight: '600', color: colors.text },
-  slotStatus: { fontSize: 11, fontWeight: '800' },
+  slotTime: { fontFamily: fonts.bodySemi, fontSize: 14, color: colors.text },
+  slotStatus: { fontFamily: fonts.bodyHeavy, fontSize: 11 },
   open: { color: colors.success },
   booked: { color: colors.textMuted },
   deleteBtn: { padding: 6 },
   empty: { textAlign: 'center', color: colors.textMuted, marginTop: 32 },
-});
+});

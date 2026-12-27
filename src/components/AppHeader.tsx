@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import { Avatar } from './Avatar';
-import { colors, radius, spacing } from '../theme/theme';
+import { colors, radius, spacing, fonts } from '../theme/theme';
 
 interface Props {
   title: string;
@@ -51,7 +51,7 @@ export const AppHeader: React.FC<Props> = ({
               accessibilityRole="button"
               accessibilityLabel="Open wallet"
             >
-              <Ionicons name="wallet" size={14} color={colors.primaryDark} />
+              <Ionicons name="wallet" size={14} color={colors.onInk} />
               <Text style={styles.walletText}>
                 {currentUser.wallet.available_balance.toFixed(1)} CR
               </Text>
@@ -87,8 +87,8 @@ export const AppHeader: React.FC<Props> = ({
 
 const styles = StyleSheet.create({
   safeArea: {
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
+    backgroundColor: colors.background,
+    borderBottomWidth: 2,
     borderBottomColor: colors.border,
   },
   container: {
@@ -101,41 +101,36 @@ const styles = StyleSheet.create({
   },
   left: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
   titleBlock: { flex: 1 },
-  brandEyebrow: {
+  brandEyebrow: { fontFamily: fonts.monoBold,
     fontSize: 10,
-    fontWeight: '800',
     letterSpacing: 1.1,
-    color: colors.primary,
+    color: colors.textMuted,
   },
-  title: {
-    fontSize: 18,
-    fontWeight: '800',
+  title: { fontFamily: fonts.display,
+    fontSize: 24,
     color: colors.text,
-    letterSpacing: -0.3,
+    textTransform: 'uppercase',
   },
   right: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   walletPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
+    backgroundColor: colors.ink,
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: radius.pill,
   },
-  walletText: {
+  walletText: { fontFamily: fonts.monoBold,
     fontSize: 12,
-    fontWeight: '800',
-    color: colors.primaryDark,
+    color: colors.onInk,
   },
   bell: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
+    backgroundColor: colors.surface,
+    borderWidth: 2,
     borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
@@ -148,11 +143,11 @@ const styles = StyleSheet.create({
     height: 18,
     paddingHorizontal: 4,
     borderRadius: 9,
-    backgroundColor: colors.danger,
+    backgroundColor: colors.pink,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1.5,
-    borderColor: colors.surface,
+    borderColor: colors.ink,
   },
-  bellBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
+  bellBadgeText: { fontFamily: fonts.monoBold, color: colors.ink, fontSize: 10 },
 });
