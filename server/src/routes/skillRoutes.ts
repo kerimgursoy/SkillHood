@@ -12,6 +12,8 @@ const searchQuerySchema = z.object({
   exchange_type: z.enum(['LIVE', 'SERVICE']).optional(),
   min_rating: z.coerce.number().min(1).max(5).optional(),
   user_id: objectIdSchema.optional(),
+  // newest (default) | rating: best-rated providers first | credits: cheapest first
+  sort: z.enum(['newest', 'rating', 'credits']).default('newest'),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
@@ -21,6 +23,7 @@ const createListingSchema = z.object({
   description: z.string().trim().min(10).max(1000),
   category_id: objectIdSchema,
   exchange_type: z.enum(['LIVE', 'SERVICE']),
+  delivery_mode: z.enum(['ONLINE', 'IN_PERSON', 'EITHER']).optional(),
   tier_level: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']),
 });
 

@@ -18,6 +18,25 @@ const updateProfileSchema = z.object({
       email_enabled: z.boolean().optional(),
     })
     .optional(),
+  matching_preferences: z
+    .object({
+      wanted_category_ids: z.array(objectIdSchema).max(20).optional(),
+      wanted_tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+      preferred_exchange_type: z.enum(['ANY', 'LIVE', 'SERVICE']).optional(),
+      min_provider_rating: z.number().min(1).max(5).optional(),
+      max_distance_km: z.number().min(0.5).max(500).nullable().optional(),
+    })
+    .optional(),
+  location: z
+    .object({
+      city: z.string().trim().max(80).optional(),
+      neighborhood: z.string().trim().max(80).optional(),
+      coordinates: z
+        .tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)])
+        .nullable()
+        .optional(),
+    })
+    .optional(),
   consent: z
     .object({
       kvkk_accepted: z.boolean().optional(),

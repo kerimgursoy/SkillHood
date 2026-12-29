@@ -33,20 +33,42 @@ describe('CreditEngineService (CRED-001, CRED-002)', () => {
     expect(getTierMultiplier('ADVANCED')).toBe(1.5);
   });
 
-  test('CRED-002: demand factor increases with high demand and decreases with high supply, respecting bounds', () => {
-    const highDemand = computeDemandFactor(6, 2); // 3.0 -> capped at 2.5
-    const balanced = computeDemandFactor(3, 3); // 1.0
-    const lowDemand = computeDemandFactor(1, 5); // 0.2 -> floored at 0.5
+  test('CRED-002: Laplace-smoothed demand stays near neutral at low volume and respects bounds', () => {
+    // (6+3)/(2+3) = 1.80 -> smooth surge instead of spiking straight to 2.50
+    const moderateHigh = computeDemandFactor(6, 2);
+    // (15+3)/(2+3) = 3.60 -> capped at 2.50
+    const extremeHigh = computeDemandFactor(15, 2);
+    // (3+3)/(3+3) = 1.00
+    const balanced = computeDemandFactor(3, 3);
+    // (0+3)/(1+3) = 0.75 -> gentle discount instead of collapsing to 0.50
+    const quietSingleProvider = computeDemandFactor(0, 1);
+    // (0+3)/(6+3) = 0.33 -> floored at 0.50 under true oversupply
+    const oversupplied = computeDemandFactor(0, 6);
 
-    expect(highDemand).toBe(CREDIT_CONSTANTS.DEMAND_CEILING);
+    expect(moderateHigh).toBe(1.8);
+    expect(extremeHigh).toBe(CREDIT_CONSTANTS.DEMAND_CEILING);
     expect(balanced).toBe(1.0);
-    expect(lowDemand).toBe(CREDIT_CONSTANTS.DEMAND_FLOOR);
-    expect(highDemand).toBeGreaterThan(balanced);
-    expect(balanced).toBeGreaterThan(lowDemand);
+    expect(quietSingleProvider).toBe(0.75);
+    expect(oversupplied).toBe(CREDIT_CONSTANTS.DEMAND_FLOOR);
+    expect(extremeHigh).toBeGreaterThan(moderateHigh);
+    expect(moderateHigh).toBeGreaterThan(balanced);
+    expect(balanced).toBeGreaterThan(quietSingleProvider);
+    expect(quietSingleProvider).toBeGreaterThan(oversupplied);
+  });
+
+  test('CRED-002: recent completed exchanges contribute weighted demand signal', () => {
+    const withoutHistory = computeDemandFactor(0, 3, 0);
+    // demandSignal = 0 + 0.5 * 6 = 3 -> (3+3)/(3+3) = 1.00
+    const withRecentActivity = computeDemandFactor(0, 3, 6);
+
+    expect(withoutHistory).toBe(0.5);
+    expect(withRecentActivity).toBe(1.0);
   });
 
   test('CRED-002: handles zero providers safely without NaN or Infinity', () => {
-    expect(computeDemandFactor(4, 0)).toBe(CREDIT_CONSTANTS.DEMAND_CEILING);
+    // (4+3)/(0+3) = 2.33 (smoothed instead of instant 2.50)
+    expect(computeDemandFactor(4, 0)).toBe(2.33);
+    // (0+3)/(0+3) = 1.00
     expect(computeDemandFactor(0, 0)).toBe(1.0);
   });
 

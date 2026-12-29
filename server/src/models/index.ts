@@ -9,3 +9,4 @@ export * from './Transaction';
 export * from './Rating';
 export * from './Notification';
 export * from './AuditLog';
+export * from './DisputeResolution';

@@ -61,6 +61,18 @@ export async function seedDatabase(): Promise<void> {
       wallet: { available_balance: 100.0, escrow_balance: 0, lifetime_earned: 32.03 },
       reputation_score: 4.6,
       reputation_factor: 1.43,
+      matching_preferences: {
+        wanted_category_ids: [musicCat._id, designCat._id],
+        wanted_tags: ['guitar', 'figma'],
+        preferred_exchange_type: 'ANY',
+        min_provider_rating: 1.0,
+        max_distance_km: 15,
+      },
+      location: {
+        city: 'Ankara',
+        neighborhood: 'Çankaya',
+        coordinates: [32.8597, 39.9208],
+      },
       is_active: true,
     },
     {
@@ -71,6 +83,17 @@ export async function seedDatabase(): Promise<void> {
       wallet: { available_balance: 142.0, escrow_balance: 0, lifetime_earned: 142.0 },
       reputation_score: 4.8,
       reputation_factor: 1.47,
+      matching_preferences: {
+        wanted_category_ids: [progCat._id],
+        wanted_tags: ['typescript', 'react'],
+        preferred_exchange_type: 'LIVE',
+        min_provider_rating: 1.0,
+      },
+      location: {
+        city: 'Ankara',
+        neighborhood: 'Çankaya',
+        coordinates: [32.854, 39.917],
+      },
       is_active: true,
     },
     {
@@ -81,6 +104,18 @@ export async function seedDatabase(): Promise<void> {
       wallet: { available_balance: 85.0, escrow_balance: 0, lifetime_earned: 85.0 },
       reputation_score: 4.2,
       reputation_factor: 1.36,
+      matching_preferences: {
+        wanted_category_ids: [musicCat._id],
+        wanted_tags: ['guitar'],
+        preferred_exchange_type: 'ANY',
+        min_provider_rating: 1.0,
+        max_distance_km: 8,
+      },
+      location: {
+        city: 'Ankara',
+        neighborhood: 'Keçiören',
+        coordinates: [32.866, 39.98],
+      },
       is_active: true,
     },
     {
@@ -89,8 +124,8 @@ export async function seedDatabase(): Promise<void> {
       email: 'zero@skillhood.app',
       bio: 'Test user with zero credits.',
       wallet: { available_balance: 0, escrow_balance: 0, lifetime_earned: 0 },
-      reputation_score: 4.0,
-      reputation_factor: 1.33,
+      reputation_score: 3.5,
+      reputation_factor: 1.24,
       is_active: true,
     },
   ]);
@@ -104,6 +139,7 @@ export async function seedDatabase(): Promise<void> {
       title: 'Acoustic Guitar Fundamentals (1-on-1)',
       description: 'Chords, rhythm patterns, and fingerpicking for beginners.',
       exchange_type: 'LIVE',
+      delivery_mode: 'EITHER',
       tier_level: 'BEGINNER',
       is_active: true,
     },
@@ -113,6 +149,7 @@ export async function seedDatabase(): Promise<void> {
       title: 'Balcony Herb Garden Setup',
       description: 'Soil prep, potting, and seasonal care checklist delivered asynchronously.',
       exchange_type: 'SERVICE',
+      delivery_mode: 'IN_PERSON',
       tier_level: 'BEGINNER',
       is_active: true,
     },

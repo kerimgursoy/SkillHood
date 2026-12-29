@@ -25,6 +25,10 @@ const meetingUrlSchema = z.object({
     .refine((v) => normalizeMeetingUrl(v) !== null, { message: MEETING_URL_HELP }),
 });
 
+const disputeSchema = z.object({
+  reason: z.string().trim().min(5).max(1000),
+});
+
 const exchangeIdParams = z.object({ exchangeId: objectIdSchema });
 
 router.post('/', verifyToken, validateRequest({ body: bookSessionSchema }), LiveExchangeController.bookSession);
@@ -56,6 +60,13 @@ router.post(
   validateRequest({ params: exchangeIdParams }),
   checkParticipation('LIVE', 'exchangeId'),
   LiveExchangeController.cancelSession
+);
+router.post(
+  '/:exchangeId/dispute',
+  verifyToken,
+  validateRequest({ params: exchangeIdParams, body: disputeSchema }),
+  checkParticipation('LIVE', 'exchangeId'),
+  LiveExchangeController.raiseDispute
 );
 
 export default router;

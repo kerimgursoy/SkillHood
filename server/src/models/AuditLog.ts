@@ -1,6 +1,14 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
 
-export type AuditAction = 'DATA_EXPORT' | 'ACCOUNT_ERASURE' | 'DISPUTE_RAISED' | 'AUTH_LOCKOUT' | 'SERVICE_WITHDRAWN' | 'SERVICE_DECLINED';
+export type AuditAction =
+  | 'DATA_EXPORT'
+  | 'ACCOUNT_ERASURE'
+  | 'DISPUTE_RAISED'
+  | 'AUTH_LOCKOUT'
+  | 'SERVICE_WITHDRAWN'
+  | 'SERVICE_DECLINED'
+  | 'DISPUTE_RESOLVED'
+  | 'LIVE_AUTO_SETTLED';
 
 export interface IAuditLog extends Document {
   user_id: Types.ObjectId;
@@ -21,6 +29,8 @@ const auditLogSchema = new Schema<IAuditLog>(
         'AUTH_LOCKOUT',
         'SERVICE_WITHDRAWN',
         'SERVICE_DECLINED',
+        'DISPUTE_RESOLVED',
+        'LIVE_AUTO_SETTLED',
       ],
       required: true,
     },

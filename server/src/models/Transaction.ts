@@ -10,6 +10,9 @@ export interface ITransaction extends Document {
   factor_breakdown: ValuationBreakdown;
   idempotency_key: string;
   status: TransactionStatus;
+  /** Filled when a disputed escrow is settled by a moderator. */
+  provider_amount?: number;
+  refunded_amount?: number;
   created_at: Date;
   updated_at: Date;
 }
@@ -36,10 +39,12 @@ const transactionSchema = new Schema<ITransaction>(
     idempotency_key: { type: String, required: true, unique: true },
     status: {
       type: String,
-      enum: ['ESCROWED', 'COMPLETED', 'REFUNDED', 'DISPUTED'],
+      enum: ['ESCROWED', 'COMPLETED', 'REFUNDED', 'DISPUTED', 'SPLIT'],
       default: 'ESCROWED',
       index: true,
     },
+    provider_amount: { type: Number, required: false, min: 0 },
+    refunded_amount: { type: Number, required: false, min: 0 },
   },
   { timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' } }
 );

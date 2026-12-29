@@ -7,6 +7,8 @@ import { errorHandler } from './middleware/errorHandler';
 import authRoutes from './routes/authRoutes';
 import creditRoutes from './routes/creditRoutes';
 import liveExchangeRoutes from './routes/liveExchangeRoutes';
+import matchingRoutes from './routes/matchingRoutes';
+import moderationRoutes from './routes/moderationRoutes';
 import ratingRoutes from './routes/ratingRoutes';
 import schedulingRoutes from './routes/schedulingRoutes';
 import serviceExchangeRoutes from './routes/serviceExchangeRoutes';
@@ -54,8 +56,10 @@ export function createApp() {
   app.use('/api/liveexchanges', liveExchangeRoutes);
   app.use('/api/serviceexchanges', serviceExchangeRoutes);
   app.use('/api/credits', creditRoutes);
+  app.use('/api/matches', matchingRoutes);
   app.use('/api/ratings', ratingRoutes);
   app.use('/api/scheduling', schedulingRoutes);
+  app.use('/api/moderation', moderationRoutes);
 
   app.use((_req, _res, next) => {
     next(new NotFoundError('API endpoint not found.'));

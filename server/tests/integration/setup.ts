@@ -30,6 +30,10 @@ export const revokedTokens = new Set<string>();
 export const disabledUids = new Set<string>();
 
 export async function setupTestDb(): Promise<void> {
+  if (process.env.TEST_MONGODB_URI) {
+    await mongoose.connect(process.env.TEST_MONGODB_URI);
+    return;
+  }
   replSet = await MongoMemoryReplSet.create({
     replSet: { count: 1, storageEngine: 'wiredTiger' },
   });

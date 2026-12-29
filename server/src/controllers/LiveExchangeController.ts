@@ -2,6 +2,7 @@ import { NextFunction, Request, Response } from 'express';
 import { Types } from 'mongoose';
 import { ILiveSession, LiveSession, SkillListing } from '../models';
 import { CreditEngineService, runInTransaction } from '../services/CreditEngineService';
+import { DisputeService } from '../services/DisputeService';
 import { NotificationService } from '../services/NotificationService';
 import { SchedulingService } from '../services/SchedulingService';
 import {
@@ -71,6 +72,17 @@ export class LiveExchangeController {
       );
 
       const createdSession = await runInTransaction(async (dbSession) => {
+        // Prevent double-booking for BOTH teacher and learner
+        const learnerFree = await SchedulingService.verifyParticipantAvailability(
+          learnerId,
+          startDate,
+          endDate,
+          dbSession
+        );
+        if (!learnerFree) {
+          throw new ConflictError('You already have another live session scheduled during this time.');
+        }
+
         const available = await SchedulingService.verifyAvailability(
           teacherId,
           startDate,
@@ -83,9 +95,22 @@ export class LiveExchangeController {
           throw new ConflictError('Provider is not available at the selected time.');
         }
 
-        if (slot_id) {
-          await SchedulingService.lockSlot(slot_id, dbSession);
+        // Always lock a concrete slot atomically — even when slot_id was omitted — to prevent races
+        let resolvedSlotId: string | undefined = slot_id;
+        if (!resolvedSlotId) {
+          const covering = await SchedulingService.findCoveringSlot(
+            teacherId,
+            startDate,
+            endDate,
+            dbSession
+          );
+          if (!covering) {
+            throw new ConflictError('Provider is not available at the selected time.');
+          }
+          resolvedSlotId = covering._id.toString();
         }
+
+        await SchedulingService.lockSlot(resolvedSlotId, dbSession, startDate, endDate);
 
         const sessionId = new Types.ObjectId();
         const [liveSession] = await LiveSession.create(
@@ -93,7 +118,7 @@ export class LiveExchangeController {
             {
               _id: sessionId,
               skill_id,
-              slot_id: slot_id || undefined,
+              slot_id: resolvedSlotId,
               teacher_id: teacherId,
               learner_id: learnerId,
               scheduled_start: startDate,
@@ -317,22 +342,28 @@ export class LiveExchangeController {
       const exchangeId = req.params.exchangeId;
 
       const cancelled = await runInTransaction(async (dbSession) => {
-        const liveSession = await LiveSession.findById(exchangeId).session(dbSession);
-        if (!liveSession) {
+        const existing = await LiveSession.findById(exchangeId).session(dbSession);
+        if (!existing) {
           throw new NotFoundError('Live session not found.');
         }
 
-        if (liveSession.status !== 'SCHEDULED') {
-          throw new ConflictError(`Cannot cancel a session in ${liveSession.status} status.`);
+        if (existing.status !== 'SCHEDULED') {
+          throw new ConflictError(`Cannot cancel a session in ${existing.status} status.`);
         }
         // After the start time the lesson may already have been given; a refund then would
-        // let a learner attend for free. (No-show handling for live sessions = future work.)
-        if (new Date(liveSession.scheduled_start).getTime() <= Date.now()) {
+        // let a learner attend for free. Problems after the start go through POST /:id/dispute.
+        if (new Date(existing.scheduled_start).getTime() <= Date.now()) {
           throw new ConflictError('A session can only be cancelled before it starts.');
         }
 
-        liveSession.status = 'CANCELLED';
-        await liveSession.save({ session: dbSession });
+        const liveSession = await LiveSession.findOneAndUpdate(
+          { _id: exchangeId, status: 'SCHEDULED' },
+          { $set: { status: 'CANCELLED' } },
+          { new: true, session: dbSession }
+        );
+        if (!liveSession) {
+          throw new ConflictError('Session status changed concurrently.');
+        }
 
         await CreditEngineService.releaseEscrow({
           referenceExchangeId: liveSession._id,
@@ -366,6 +397,22 @@ export class LiveExchangeController {
       ]);
 
       res.status(200).json({ live_session: cancelled });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /** POST /liveexchanges/:exchangeId/dispute -> no-show / ghosting after the start; freezes escrow. */
+  static async raiseDispute(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) throw new UnauthorizedError();
+      const disputed = await DisputeService.raiseLiveDispute({
+        exchangeId: String(req.params.exchangeId),
+        userId,
+        reason: (req.body as { reason: string }).reason,
+      });
+      res.status(200).json({ live_session: disputed });
     } catch (err) {
       next(err);
     }

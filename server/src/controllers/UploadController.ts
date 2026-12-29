@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { NextFunction, Request, Response } from 'express';
 import { env } from '../config/env';
-import { IServiceRequest, Transaction, User } from '../models';
+import { IServiceRequest, Transaction, User, redactUserCoordinates } from '../models';
 import { FirebaseService } from '../services/FirebaseService';
 import { NotificationService } from '../services/NotificationService';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from '../utils/errors';
@@ -143,7 +143,7 @@ export class UploadController {
         { $set: { avatar_url: url } },
         { new: true }
       )
-        .select('-failed_login_attempts -lockout_until')
+        .select('-failed_login_attempts -lockout_until -location.coordinates')
         .lean();
 
       // Remove the previous avatar (Firebase Storage or local disk) if this user already uploaded one.
@@ -159,7 +159,7 @@ export class UploadController {
         }
       }
 
-      res.status(200).json({ avatar_url: url, user: updated });
+      res.status(200).json({ avatar_url: url, user: redactUserCoordinates(updated) });
     } catch (err) {
       next(err);
     }

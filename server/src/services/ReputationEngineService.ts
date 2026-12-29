@@ -5,8 +5,10 @@ import { clamp, round2 } from '../utils/math';
 import { CREDIT_CONSTANTS } from './CreditEngineService';
 
 export const REPUTATION_CONSTANTS = {
-  DECAY_LAMBDA: 0.015,
-  DEFAULT_SCORE: 4.0,
+  DECAY_LAMBDA: 0.015, // ~46-day half-life
+  PRIOR_SCORE: 3.5, // neutral Bayesian prior for new/low-volume accounts
+  PRIOR_WEIGHT: 2.0, // virtual neutral ratings smoothing extreme early swings
+  DEFAULT_SCORE: 3.5,
 } as const;
 
 export function computeAgingWeight(createdAt: Date | string, now = new Date()): number {
@@ -16,14 +18,15 @@ export function computeAgingWeight(createdAt: Date | string, now = new Date()): 
   return Math.exp(-REPUTATION_CONSTANTS.DECAY_LAMBDA * daysElapsed);
 }
 
-export function calculateAgedScoreFromRatings(
+export function computeEffectiveReputation(
   ratings: Array<{ score: number; created_at: Date | string }>,
   now = new Date()
-): number {
-  if (ratings.length === 0) {
-    return REPUTATION_CONSTANTS.DEFAULT_SCORE;
-  }
-
+): {
+  reputation_score: number;
+  reputation_factor: number;
+  confidence: number;
+  effective_weight: number;
+} {
   let weightedSum = 0;
   let totalWeight = 0;
 
@@ -33,7 +36,26 @@ export function calculateAgedScoreFromRatings(
     totalWeight += w;
   }
 
-  return totalWeight === 0 ? REPUTATION_CONSTANTS.DEFAULT_SCORE : round2(weightedSum / totalWeight);
+  const m = REPUTATION_CONSTANTS.PRIOR_WEIGHT;
+  const prior = REPUTATION_CONSTANTS.PRIOR_SCORE;
+  const smoothed = (m * prior + weightedSum) / (m + totalWeight);
+  const reputation_score = round2(clamp(smoothed, 1, 5));
+  const reputation_factor = computeReputationFactor(reputation_score);
+  const confidence = round2(totalWeight / (totalWeight + m));
+
+  return {
+    reputation_score,
+    reputation_factor,
+    confidence,
+    effective_weight: round2(totalWeight),
+  };
+}
+
+export function calculateAgedScoreFromRatings(
+  ratings: Array<{ score: number; created_at: Date | string }>,
+  now = new Date()
+): number {
+  return computeEffectiveReputation(ratings, now).reputation_score;
 }
 
 export function computeReputationFactor(agedScore: number): number {
@@ -48,16 +70,56 @@ export class ReputationEngineService {
   static async recalculateAgedUserScore(userId: string | Types.ObjectId, now = new Date()): Promise<{
     reputation_score: number;
     reputation_factor: number;
+    confidence: number;
+    effective_weight: number;
   }> {
     const ratings = await Rating.find({ ratee_id: userId }).select('score created_at').lean();
-    const reputation_score = calculateAgedScoreFromRatings(ratings, now);
-    const reputation_factor = computeReputationFactor(reputation_score);
+    const stats = computeEffectiveReputation(ratings, now);
 
     await User.findByIdAndUpdate(userId, {
-      $set: { reputation_score, reputation_factor },
+      $set: {
+        reputation_score: stats.reputation_score,
+        reputation_factor: stats.reputation_factor,
+      },
     });
 
-    return { reputation_score, reputation_factor };
+    return stats;
+  }
+
+  /**
+   * Computes time-decayed reputation as of `now` so inactive users don't keep stale
+   * cached scores forever. Updates the cached User fields if decay shifted them.
+   */
+  static async getFreshUserReputation(
+    userId: string | Types.ObjectId,
+    now = new Date()
+  ): Promise<{
+    reputation_score: number;
+    reputation_factor: number;
+    confidence: number;
+    effective_weight: number;
+  }> {
+    const [ratings, user] = await Promise.all([
+      Rating.find({ ratee_id: userId }).select('score created_at').lean(),
+      User.findById(userId).select('reputation_score reputation_factor').lean(),
+    ]);
+
+    const stats = computeEffectiveReputation(ratings, now);
+
+    if (
+      user &&
+      (user.reputation_score !== stats.reputation_score ||
+        user.reputation_factor !== stats.reputation_factor)
+    ) {
+      await User.findByIdAndUpdate(userId, {
+        $set: {
+          reputation_score: stats.reputation_score,
+          reputation_factor: stats.reputation_factor,
+        },
+      });
+    }
+
+    return stats;
   }
 
   static async recordFeedback(params: {
@@ -136,7 +198,7 @@ export class ReputationEngineService {
       exchange_id: exchangeId,
       score,
       tags,
-      decay_weight: 1.0,
+      decay_weight: 1.0, // initial weight at creation; live decay is computed dynamically from created_at
       feedback: feedback.trim(),
       created_at: new Date(),
     });
@@ -155,18 +217,21 @@ export class ReputationEngineService {
   }
 
   static async getUserPublicRatings(userId: string) {
-    const user = await User.findById(userId)
-      .select('username avatar_url reputation_score reputation_factor is_active')
-      .lean();
+    const [user, ratings] = await Promise.all([
+      User.findById(userId)
+        .select('username avatar_url reputation_score reputation_factor is_active')
+        .lean(),
+      Rating.find({ ratee_id: userId })
+        .sort({ created_at: -1 })
+        .select('score tags feedback exchange_type created_at rater_id')
+        .populate('rater_id', 'username avatar_url')
+        .lean(),
+    ]);
     if (!user) {
       throw new NotFoundError('User not found.');
     }
 
-    const ratings = await Rating.find({ ratee_id: userId })
-      .sort({ created_at: -1 })
-      .select('score tags feedback exchange_type created_at rater_id')
-      .populate('rater_id', 'username avatar_url')
-      .lean();
+    const freshStats = computeEffectiveReputation(ratings);
 
     const distribution: Record<1 | 2 | 3 | 4 | 5, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
     for (const r of ratings) {
@@ -179,8 +244,9 @@ export class ReputationEngineService {
         _id: user._id,
         username: user.username,
         avatar_url: user.avatar_url,
-        reputation_score: user.reputation_score,
-        reputation_factor: user.reputation_factor,
+        reputation_score: freshStats.reputation_score,
+        reputation_factor: freshStats.reputation_factor,
+        reputation_confidence: freshStats.confidence,
       },
       total_ratings: ratings.length,
       distribution,

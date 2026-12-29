@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
+import { IDisputeResolution, disputeResolutionSchema } from './DisputeResolution';
 import { ServiceStatus, ValuationBreakdown } from './types';
 
 export interface IServiceRequest extends Document {
@@ -15,6 +16,8 @@ export interface IServiceRequest extends Document {
   deliverable_urls: string[];
   dispute_reason?: string;
   disputed_by?: Types.ObjectId;
+  disputed_at?: Date;
+  resolution?: IDisputeResolution;
   created_at: Date;
   updated_at: Date;
 }
@@ -42,7 +45,7 @@ const serviceRequestSchema = new Schema<IServiceRequest>(
     factor_breakdown: { type: factorBreakdownSchema, required: true },
     status: {
       type: String,
-      enum: ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'DISPUTED', 'CANCELLED'],
+      enum: ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'DISPUTED', 'CANCELLED', 'RESOLVED'],
       default: 'REQUESTED',
       index: true,
     },
@@ -50,6 +53,8 @@ const serviceRequestSchema = new Schema<IServiceRequest>(
     deliverable_urls: { type: [String], default: [] },
     dispute_reason: { type: String, required: false },
     disputed_by: { type: Schema.Types.ObjectId, ref: 'User', required: false },
+    disputed_at: { type: Date, required: false },
+    resolution: { type: disputeResolutionSchema, required: false },
   },
   { timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' } }
 );

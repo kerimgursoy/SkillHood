@@ -1,10 +1,24 @@
 import { NextFunction, Request, Response } from 'express';
-import { AuditLog, User } from '../models';
+import { AuditLog, User, publicLocation, redactUserCoordinates } from '../models';
 import { FirebaseService } from '../services/FirebaseService';
 import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from '../utils/errors';
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_MINUTES = 15;
+const WINDOW_MS = LOCKOUT_MINUTES * 60_000;
+
+// Keyed by `${ip}:${email}` so an unauthenticated caller on one IP can never
+// lock out the legitimate user on another IP or enumerate registered emails.
+const failedAttemptsBySource = new Map<string, { count: number; resetAt: number }>();
+
+function getFailedAttemptKey(req: Request, email: string): string {
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  return `${ip}:${email}`;
+}
+
+export function resetFailedLoginTrackerForTests(): void {
+  failedAttemptsBySource.clear();
+}
 
 export class AuthController {
   static async register(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -46,8 +60,8 @@ export class AuthController {
           escrow_balance: 0.0,
           lifetime_earned: 0.0,
         },
-        reputation_score: 4.0,
-        reputation_factor: 1.33,
+        reputation_score: 3.5,
+        reputation_factor: 1.24,
         fcm_tokens: fcm_token ? [fcm_token] : [],
         consent: {
           kvkk_accepted: consent?.kvkk_accepted ?? true,
@@ -70,6 +84,7 @@ export class AuthController {
           reputation_score: user.reputation_score,
           reputation_factor: user.reputation_factor,
           notification_preferences: user.notification_preferences,
+          location: publicLocation(user.location),
           is_active: user.is_active,
           last_login_at: user.last_login_at,
           created_at: user.created_at,
@@ -119,6 +134,7 @@ export class AuthController {
           reputation_score: user.reputation_score,
           reputation_factor: user.reputation_factor,
           notification_preferences: user.notification_preferences,
+          location: publicLocation(user.location),
           last_login_at: user.last_login_at,
         },
         session: {
@@ -134,46 +150,50 @@ export class AuthController {
   static async recordFailedLoginAttempt(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { email } = req.body as { email: string };
-      const user = await User.findOne({ email: email.trim().toLowerCase() });
-      if (!user) {
-        res.status(200).json({ locked: false, attempts_remaining: MAX_FAILED_ATTEMPTS });
-        return;
+      const normalizedEmail = email.trim().toLowerCase();
+      const key = getFailedAttemptKey(req, normalizedEmail);
+      const now = Date.now();
+
+      // Periodic lightweight cleanup to keep the map bounded
+      if (failedAttemptsBySource.size > 5000) {
+        for (const [k, entry] of failedAttemptsBySource.entries()) {
+          if (entry.resetAt <= now) failedAttemptsBySource.delete(k);
+        }
       }
 
-      if (user.lockout_until && user.lockout_until > new Date()) {
+      const existing = failedAttemptsBySource.get(key);
+      const current =
+        existing && existing.resetAt > now
+          ? existing
+          : { count: 0, resetAt: now + WINDOW_MS };
+
+      current.count += 1;
+      failedAttemptsBySource.set(key, current);
+
+      if (current.count >= MAX_FAILED_ATTEMPTS) {
+        const lockoutUntil = new Date(current.resetAt);
+        const user = await User.findOne({ email: normalizedEmail }).select('_id').lean();
+        if (user) {
+          await AuditLog.create({
+            user_id: user._id,
+            action: 'AUTH_LOCKOUT',
+            metadata: { scope: 'source', attempts: current.count, lockout_until: lockoutUntil },
+          });
+        }
         res.status(423).json({
           error: {
             code: 'ACCOUNT_LOCKED',
-            message: 'Account temporarily locked due to repeated failed login attempts.',
+            message: 'Too many failed login attempts from this device. Please try again later.',
           },
-          lockout_until: user.lockout_until,
+          lockout_until: lockoutUntil,
         });
         return;
       }
 
-      user.failed_login_attempts += 1;
-      if (user.failed_login_attempts >= MAX_FAILED_ATTEMPTS) {
-        user.lockout_until = new Date(Date.now() + LOCKOUT_MINUTES * 60_000);
-        await user.save();
-        await AuditLog.create({
-          user_id: user._id,
-          action: 'AUTH_LOCKOUT',
-          metadata: { attempts: user.failed_login_attempts, lockout_until: user.lockout_until },
-        });
-        res.status(423).json({
-          error: {
-            code: 'ACCOUNT_LOCKED',
-            message: 'Account temporarily locked due to repeated failed login attempts.',
-          },
-          lockout_until: user.lockout_until,
-        });
-        return;
-      }
-
-      await user.save();
+      // Uniform response regardless of whether the email exists (prevents account enumeration).
       res.status(200).json({
         locked: false,
-        attempts_remaining: MAX_FAILED_ATTEMPTS - user.failed_login_attempts,
+        attempts_remaining: MAX_FAILED_ATTEMPTS - current.count,
       });
     } catch (err) {
       next(err);
@@ -187,7 +207,7 @@ export class AuthController {
         throw new UnauthorizedError();
       }
       const user = await User.findById(authUser.userId)
-        .select('-fcm_tokens -failed_login_attempts -lockout_until')
+        .select('-fcm_tokens -failed_login_attempts -lockout_until -location.coordinates')
         .lean();
 
       if (!user || !user.is_active) {
@@ -200,7 +220,7 @@ export class AuthController {
           firebase_uid: authUser.firebaseUid,
           refreshed_at: new Date().toISOString(),
         },
-        user,
+        user: redactUserCoordinates(user),
       });
     } catch (err) {
       next(err);

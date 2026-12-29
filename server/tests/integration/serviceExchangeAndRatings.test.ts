@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { createApp } from '../../src/app';
-import { SkillCategory, SkillListing, Transaction, User } from '../../src/models';
+import { Rating, SkillCategory, SkillListing, Transaction, User } from '../../src/models';
+import { ReputationEngineService } from '../../src/services/ReputationEngineService';
 import { clearTestDb, mockFirebaseService, setupTestDb, teardownTestDb, futureIso } from './setup';
 
 const app = createApp();
@@ -161,8 +162,10 @@ describe('Integration: Service Exchanges & Ratings (SERV-001..005, REPU-001..003
         feedback: 'Super helpful accessibility breakdown!',
       });
     expect(rateRes.status).toBe(201);
-    expect(rateRes.body.updatedStats.reputation_score).toBe(5);
-    expect(rateRes.body.updatedStats.reputation_factor).toBe(1.5);
+    // Bayesian smoothing: (2 * 3.5 + 5) / (2 + 1) = 4.00 -> 1.33x (not instant 5.0 / 1.5x)
+    expect(rateRes.body.updatedStats.reputation_score).toBe(4);
+    expect(rateRes.body.updatedStats.reputation_factor).toBe(1.33);
+    expect(rateRes.body.updatedStats.confidence).toBe(0.33);
 
     // Duplicate rating rejected -> 409
     const dupRate = await request(app)
@@ -192,12 +195,12 @@ describe('Integration: Service Exchanges & Ratings (SERV-001..005, REPU-001..003
     expect(publicRatings.body.user.email).toBeUndefined();
     expect(publicRatings.body.user.wallet).toBeUndefined();
 
-    // Next estimate reflects Alice's new 1.50 ReputationFactor
+    // Next estimate reflects Alice's updated 1.33 ReputationFactor
     const nextEstimate = await request(app)
       .post('/api/credits/calculate-estimate')
       .set('Authorization', 'Bearer token-bob')
       .send({ skill_id: listing._id.toString() });
-    expect(nextEstimate.body.breakdown.reputation_factor).toBe(1.5);
+    expect(nextEstimate.body.breakdown.reputation_factor).toBe(1.33);
 
     const aliceDb = await User.findById(alice._id).lean();
     const bobDb = await User.findById(bob._id).lean();
@@ -320,5 +323,32 @@ describe('Integration: Service Exchanges & Ratings (SERV-001..005, REPU-001..003
       .post(`/api/serviceexchanges/${serviceId}/sign-off`)
       .set('Authorization', 'Bearer token-bob');
     expect(signOffAfterDispute.status).toBe(409);
+  });
+
+  test('REPU-004: stale cached reputation decays dynamically on read without needing a new rating', async () => {
+    const { alice, bob, listing } = await setupServiceListing();
+
+    // Pretend Alice earned a 5-star review 180 days ago and her User doc still caches 5.0 / 1.50
+    await Rating.create({
+      rater_id: bob._id,
+      ratee_id: alice._id,
+      exchange_type: 'SERVICE',
+      exchange_id: listing._id,
+      score: 5,
+      created_at: new Date(Date.now() - 180 * 24 * 60 * 60 * 1000),
+    });
+    await User.findByIdAndUpdate(alice._id, {
+      $set: { reputation_score: 5.0, reputation_factor: 1.5 },
+    });
+
+    const fresh = await ReputationEngineService.getFreshUserReputation(alice._id);
+    // Old 5-star review has weight exp(-0.015 * 180) ~= 0.067, so score decays near prior 3.5
+    expect(fresh.reputation_score).toBeLessThan(3.65);
+    expect(fresh.reputation_score).toBeGreaterThan(3.5);
+    expect(fresh.reputation_factor).toBeLessThan(1.3);
+
+    const refreshedUser = await User.findById(alice._id).lean();
+    expect(refreshedUser?.reputation_score).toBe(fresh.reputation_score);
+    expect(refreshedUser?.reputation_factor).toBe(fresh.reputation_factor);
   });
 });

@@ -1,5 +1,25 @@
-import mongoose, { Document, Schema } from 'mongoose';
-import { UserRole } from './types';
+import mongoose, { Document, Schema, Types } from 'mongoose';
+import { ExchangeType, UserRole } from './types';
+
+export type PreferredExchangeType = 'ANY' | ExchangeType;
+
+export interface IMatchingPreferences {
+  wanted_category_ids: Types.ObjectId[];
+  wanted_tags: string[];
+  preferred_exchange_type: PreferredExchangeType;
+  min_provider_rating: number;
+  /** In-person listings farther than this are dropped. Unset means no hard cutoff. */
+  max_distance_km?: number | null;
+}
+
+/** [longitude, latitude]. Coordinates are matching inputs only and are never sent to clients. */
+export type LngLat = [number, number];
+
+export interface IUserLocation {
+  city: string;
+  neighborhood: string;
+  coordinates?: LngLat;
+}
 
 export interface IWallet {
   available_balance: number;
@@ -21,6 +41,8 @@ export interface IUser extends Document {
     push_enabled: boolean;
     email_enabled: boolean;
   };
+  matching_preferences: IMatchingPreferences;
+  location: IUserLocation;
   consent: {
     kvkk_accepted: boolean;
     gdpr_accepted: boolean;
@@ -53,12 +75,47 @@ const userSchema = new Schema<IUser>(
     bio: { type: String, default: '' },
     avatar_url: { type: String, default: '' },
     wallet: { type: walletSchema, default: () => ({ available_balance: 100.0, escrow_balance: 0.0, lifetime_earned: 0.0 }) },
-    reputation_score: { type: Number, default: 4.0, min: 1, max: 5 },
-    reputation_factor: { type: Number, default: 1.33, min: 0.8, max: 1.5 },
+    reputation_score: { type: Number, default: 3.5, min: 1, max: 5 },
+    reputation_factor: { type: Number, default: 1.24, min: 0.8, max: 1.5 },
     fcm_tokens: { type: [String], default: [] },
     notification_preferences: {
       push_enabled: { type: Boolean, default: true },
       email_enabled: { type: Boolean, default: true },
+    },
+    matching_preferences: {
+      wanted_category_ids: {
+        type: [{ type: Schema.Types.ObjectId, ref: 'SkillCategory' }],
+        default: [],
+      },
+      wanted_tags: { type: [String], default: [] },
+      preferred_exchange_type: {
+        type: String,
+        enum: ['ANY', 'LIVE', 'SERVICE'],
+        default: 'ANY',
+      },
+      min_provider_rating: { type: Number, default: 1.0, min: 1, max: 5 },
+      max_distance_km: { type: Number, min: 0.5, max: 500 },
+    },
+    location: {
+      city: { type: String, default: '', trim: true, maxlength: 80 },
+      neighborhood: { type: String, default: '', trim: true, maxlength: 80 },
+      coordinates: {
+        type: [Number],
+        validate: {
+          validator(value: number[] | undefined) {
+            if (!value || value.length === 0) return true;
+            const [lng, lat] = value;
+            return (
+              value.length === 2 &&
+              lng >= -180 &&
+              lng <= 180 &&
+              lat >= -90 &&
+              lat <= 90
+            );
+          },
+          message: 'coordinates must be [lng, lat]',
+        },
+      },
     },
     consent: {
       kvkk_accepted: { type: Boolean, default: true },
@@ -74,5 +131,23 @@ const userSchema = new Schema<IUser>(
   },
   { timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' } }
 );
+
+/** City and neighborhood are public labels. Exact coordinates stay on the server. */
+export function publicLocation(location?: Partial<IUserLocation> | null): {
+  city: string;
+  neighborhood: string;
+} {
+  return {
+    city: location?.city ?? '',
+    neighborhood: location?.neighborhood ?? '',
+  };
+}
+
+export function redactUserCoordinates<T>(user: T): T {
+  if (!user || typeof user !== 'object') return user;
+  const record = user as T & { location?: Partial<IUserLocation> | null };
+  if (!record.location) return user;
+  return { ...record, location: publicLocation(record.location) };
+}
 
 export const User = mongoose.model<IUser>('User', userSchema);

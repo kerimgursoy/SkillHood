@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { createApp } from '../../src/app';
+import { resetFailedLoginTrackerForTests } from '../../src/controllers/AuthController';
 import { AuditLog, SkillCategory, SkillListing, Transaction, User } from '../../src/models';
 import { clearTestDb, mockFirebaseService, setupTestDb, teardownTestDb } from './setup';
 
@@ -14,6 +15,7 @@ describe('Integration: Authentication & Privacy (AUTH-001..004, PRIV-001..004)',
 
   beforeEach(async () => {
     await clearTestDb();
+    resetFailedLoginTrackerForTests();
     spies = mockFirebaseService();
   });
 

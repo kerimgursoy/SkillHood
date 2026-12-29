@@ -357,17 +357,15 @@ describe('Integration: Live Exchange, Escrow & Credit Integrity (LIVE-001..003, 
   test('CRED-005: concurrent bookings cannot overdraw balance; mid-transfer rollback & retry idempotency hold', async () => {
     const { alice, bob, listing } = await setupExchangeActors();
 
-    // Give Bob 10 credits (each session costs ~8.65, so two concurrent bookings ~17.30 > 10)
-    await User.findByIdAndUpdate(bob._id, { $set: { 'wallet.available_balance': 10 } });
+    // With smoothed demand (0.75x) and neutral rep (1.24x), each 60-min session costs
+    // 10 * 1.3 * 0.75 * 1.24 = 12.09 CR. Giving Bob 15 CR allows 1 booking, not 2 (24.18 > 15).
+    await User.findByIdAndUpdate(bob._id, { $set: { 'wallet.available_balance': 15 } });
     await AvailabilitySlot.create({
       user_id: alice._id,
       start_time: new Date(futureIso(33, '14:00')),
       end_time: new Date(futureIso(33, '15:00')),
       is_booked: false,
     });
-
-    // Each 60-min session costs ~17.29 credits (10 * 1.3 * 1.0 * 1.33 = 17.29).
-    // Two concurrent bookings would require ~34.58 > 20!
     const [r1, r2] = await Promise.all([
       request(app)
         .post('/api/liveexchanges')
@@ -425,5 +423,121 @@ describe('Integration: Live Exchange, Escrow & Credit Integrity (LIVE-001..003, 
     });
     const aliceAfterRetry = await User.findById(alice._id).lean();
     expect(aliceAfterRetry?.wallet.available_balance).toBe(aliceAfterOnce?.wallet.available_balance);
+  });
+
+  test('CRED-006: LIVE and SERVICE demand stay isolated within the same category', async () => {
+    const { alice, bob, listing } = await setupExchangeActors();
+
+    // Add a SERVICE listing in the same Music category with multiple open requests
+    const serviceListing = await SkillListing.create({
+      user_id: alice._id,
+      category_id: listing.category_id,
+      title: 'Sheet Music Transcription',
+      description: 'Transcribe a short melody asynchronously into PDF.',
+      exchange_type: 'SERVICE',
+      tier_level: 'BEGINNER',
+      is_active: true,
+    });
+
+    const liveBefore = await CreditEngineService.getCategoryDemandFactor(listing.category_id, 'LIVE');
+    const serviceBefore = await CreditEngineService.getCategoryDemandFactor(listing.category_id, 'SERVICE');
+
+    // Create 3 open SERVICE requests for bob -> alice
+    await Promise.all(
+      [1, 2, 3].map(() =>
+        request(app)
+          .post('/api/serviceexchanges')
+          .set('Authorization', 'Bearer token-bob')
+          .send({
+            skill_id: serviceListing._id.toString(),
+            description: 'Transcribe this 16-bar acoustic riff.',
+            duration_minutes: 30,
+          })
+      )
+    );
+
+    const liveAfter = await CreditEngineService.getCategoryDemandFactor(listing.category_id, 'LIVE');
+    const serviceAfter = await CreditEngineService.getCategoryDemandFactor(listing.category_id, 'SERVICE');
+
+    // SERVICE demand rose sharply; LIVE tutoring demand stayed untouched
+    expect(serviceAfter).toBeGreaterThan(serviceBefore);
+    expect(liveAfter).toBe(liveBefore);
+    expect(bob._id).toBeTruthy();
+  });
+
+  test('SCHD-004: partial-slot booking splits free time cleanly and cancellation merges it back; learner cannot double-book', async () => {
+    const { alice, bob, listing } = await setupExchangeActors();
+
+    // Create a 3-hour slot for Alice (10:00-13:00) on day+35
+    const longSlot = await AvailabilitySlot.create({
+      user_id: alice._id,
+      start_time: new Date(futureIso(35, '10:00')),
+      end_time: new Date(futureIso(35, '13:00')),
+      is_booked: false,
+    });
+
+    // Bob books 1 hour in the middle (11:00-12:00)
+    const midBook = await request(app)
+      .post('/api/liveexchanges')
+      .set('Authorization', 'Bearer token-bob')
+      .send({
+        skill_id: listing._id.toString(),
+        slot_id: longSlot._id.toString(),
+        scheduled_start: futureIso(35, '11:00'),
+        duration_minutes: 60,
+      });
+    expect(midBook.status).toBe(201);
+
+    // Remaining open slots should be 10:00-11:00 and 12:00-13:00
+    const openSlots = await AvailabilitySlot.find({ user_id: alice._id, is_booked: false, start_time: { $gte: new Date(futureIso(35, '09:00')) } })
+      .sort({ start_time: 1 })
+      .lean();
+    expect(openSlots).toHaveLength(2);
+    expect(new Date(openSlots[0].start_time).toISOString()).toBe(new Date(futureIso(35, '10:00')).toISOString());
+    expect(new Date(openSlots[0].end_time).toISOString()).toBe(new Date(futureIso(35, '11:00')).toISOString());
+    expect(new Date(openSlots[1].start_time).toISOString()).toBe(new Date(futureIso(35, '12:00')).toISOString());
+    expect(new Date(openSlots[1].end_time).toISOString()).toBe(new Date(futureIso(35, '13:00')).toISOString());
+
+    // Add a second teacher with a slot overlapping Bob's booked 11:00-12:00
+    const charlie = await User.findOne({ username: 'charlie_outsider' }).lean();
+    const charlieListing = await SkillListing.create({
+      user_id: charlie!._id,
+      category_id: listing.category_id,
+      title: 'Bass Guitar Basics',
+      description: 'Groove and basslines 1-on-1.',
+      exchange_type: 'LIVE',
+      tier_level: 'BEGINNER',
+      is_active: true,
+    });
+    const charlieSlot = await AvailabilitySlot.create({
+      user_id: charlie!._id,
+      start_time: new Date(futureIso(35, '11:00')),
+      end_time: new Date(futureIso(35, '12:00')),
+      is_booked: false,
+    });
+
+    // Bob cannot double-book himself at 11:00-12:00 -> 409
+    const doubleBook = await request(app)
+      .post('/api/liveexchanges')
+      .set('Authorization', 'Bearer token-bob')
+      .send({
+        skill_id: charlieListing._id.toString(),
+        slot_id: charlieSlot._id.toString(),
+        scheduled_start: futureIso(35, '11:00'),
+        duration_minutes: 60,
+      });
+    expect(doubleBook.status).toBe(409);
+
+    // Cancel Bob's middle booking -> adjacent slots merge back into one 10:00-13:00 slot
+    const cancelRes = await request(app)
+      .post(`/api/liveexchanges/${midBook.body.live_session._id}/cancel`)
+      .set('Authorization', 'Bearer token-bob');
+    expect(cancelRes.status).toBe(200);
+
+    const mergedSlots = await AvailabilitySlot.find({ user_id: alice._id, is_booked: false, start_time: { $gte: new Date(futureIso(35, '09:00')) } }).lean();
+    expect(mergedSlots).toHaveLength(1);
+    expect(new Date(mergedSlots[0].start_time).toISOString()).toBe(new Date(futureIso(35, '10:00')).toISOString());
+    expect(new Date(mergedSlots[0].end_time).toISOString()).toBe(new Date(futureIso(35, '13:00')).toISOString());
+    expect(bob._id).toBeTruthy();
   });
 });

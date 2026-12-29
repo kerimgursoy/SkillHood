@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
+import { IDisputeResolution, disputeResolutionSchema } from './DisputeResolution';
 import { LiveSessionStatus, ValuationBreakdown } from './types';
 
 export interface ILiveSession extends Document {
@@ -14,6 +15,12 @@ export interface ILiveSession extends Document {
   is_confirmed_by_learner: boolean;
   status: LiveSessionStatus;
   meeting_url: string;
+  dispute_reason?: string;
+  disputed_by?: Types.ObjectId;
+  disputed_at?: Date;
+  resolution?: IDisputeResolution;
+  /** Set when the stale-session sweep closed it because nobody confirmed or disputed in time. */
+  auto_settled_at?: Date;
   created_at: Date;
   updated_at: Date;
 }
@@ -41,11 +48,24 @@ const liveSessionSchema = new Schema<ILiveSession>(
     factor_breakdown: { type: factorBreakdownSchema, required: true },
     is_confirmed_by_teacher: { type: Boolean, default: false },
     is_confirmed_by_learner: { type: Boolean, default: false },
-    status: { type: String, enum: ['SCHEDULED', 'COMPLETED', 'CANCELLED'], default: 'SCHEDULED', index: true },
+    status: {
+      type: String,
+      enum: ['SCHEDULED', 'COMPLETED', 'CANCELLED', 'DISPUTED', 'RESOLVED'],
+      default: 'SCHEDULED',
+      index: true,
+    },
     // Empty until the teacher pastes a Google Meet / Zoom link.
     meeting_url: { type: String, default: '' },
+    dispute_reason: { type: String, required: false },
+    disputed_by: { type: Schema.Types.ObjectId, ref: 'User', required: false },
+    disputed_at: { type: Date, required: false },
+    resolution: { type: disputeResolutionSchema, required: false },
+    auto_settled_at: { type: Date, required: false },
   },
   { timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' } }
 );
+
+// Stale-session sweep: SCHEDULED sessions ordered by start time.
+liveSessionSchema.index({ status: 1, scheduled_start: 1 });
 
 export const LiveSession = mongoose.model<ILiveSession>('LiveSession', liveSessionSchema, 'live_sessions');

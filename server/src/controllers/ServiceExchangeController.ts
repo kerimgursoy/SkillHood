@@ -18,6 +18,8 @@ const ALLOWED_TRANSITIONS: Record<ServiceStatus, ServiceStatus[]> = {
   IN_PROGRESS: ['COMPLETED'],
   COMPLETED: [],
   DISPUTED: [],
+  // Only a moderator decision (POST /moderation/disputes/...) leads here.
+  RESOLVED: [],
   // Only reachable through POST /:serviceId/cancel (needs a refund), never through /status.
   CANCELLED: [],
 };
@@ -162,34 +164,64 @@ export class ServiceExchangeController {
       const userId = req.user?.userId;
       if (!userId) throw new UnauthorizedError();
 
-      const serviceReq = res.locals.exchange as IServiceRequest;
-      if (serviceReq.provider_id.toString() !== userId) {
-        throw new ForbiddenError('Only the service provider can update task status.');
-      }
-
+      const serviceId = req.params.serviceId;
       const { status, deliverable_notes, deliverable_urls } = req.body as {
         status?: ServiceStatus;
         deliverable_notes?: string;
         deliverable_urls?: string[];
       };
 
-      if (status && status !== serviceReq.status) {
-        if (!isValidServiceTransition(serviceReq.status, status)) {
-          throw new BadRequestError(
-            `Invalid status transition from ${serviceReq.status} to ${status}.`
-          );
+      const serviceReq = await runInTransaction(async (dbSession) => {
+        const current = await ServiceRequest.findById(serviceId).session(dbSession);
+        if (!current) {
+          throw new NotFoundError('Service request not found.');
         }
-        serviceReq.status = status;
-      }
+        if (current.provider_id.toString() !== userId) {
+          throw new ForbiddenError('Only the service provider can update task status.');
+        }
 
-      if (deliverable_notes !== undefined) {
-        serviceReq.deliverable_notes = deliverable_notes.trim();
-      }
-      if (deliverable_urls !== undefined) {
-        serviceReq.deliverable_urls = deliverable_urls;
-      }
+        if (current.status === 'CANCELLED' || current.status === 'DISPUTED' || current.status === 'RESOLVED') {
+          throw new ConflictError(`Cannot modify a service request in ${current.status} state.`);
+        }
 
-      await serviceReq.save();
+        const existingTx = await Transaction.findOne({
+          reference_exchange_id: current._id,
+        }).session(dbSession);
+        if (existingTx?.status === 'COMPLETED') {
+          throw new ConflictError('Cannot modify a service request after payment has been settled.');
+        }
+
+        const updates: Record<string, unknown> = {};
+        if (status && status !== current.status) {
+          if (!isValidServiceTransition(current.status, status)) {
+            throw new BadRequestError(
+              `Invalid status transition from ${current.status} to ${status}.`
+            );
+          }
+          updates.status = status;
+        }
+        if (deliverable_notes !== undefined) {
+          updates.deliverable_notes = deliverable_notes.trim();
+        }
+        if (deliverable_urls !== undefined) {
+          updates.deliverable_urls = deliverable_urls;
+        }
+
+        if (Object.keys(updates).length === 0) {
+          return current;
+        }
+
+        // Conditional match on current.status prevents ACCEPTED vs cancel races.
+        const updated = await ServiceRequest.findOneAndUpdate(
+          { _id: current._id, provider_id: userId, status: current.status },
+          { $set: updates },
+          { new: true, session: dbSession }
+        );
+        if (!updated) {
+          throw new ConflictError('Service request status changed concurrently. Please refresh.');
+        }
+        return updated;
+      });
 
       await NotificationService.notifyUser({
         userId: serviceReq.requester_id,
@@ -223,8 +255,12 @@ export class ServiceExchangeController {
           throw new ForbiddenError('Only the requester can sign off on a service deliverable.');
         }
 
-        if (serviceReq.status === 'DISPUTED') {
-          throw new ConflictError('Cannot sign off on a disputed service request.');
+        if (
+          serviceReq.status === 'DISPUTED' ||
+          serviceReq.status === 'CANCELLED' ||
+          serviceReq.status === 'RESOLVED'
+        ) {
+          throw new ConflictError(`Cannot sign off on a ${serviceReq.status.toLowerCase()} service request.`);
         }
 
         if (serviceReq.status === 'REQUESTED' || serviceReq.status === 'ACCEPTED') {
@@ -293,11 +329,17 @@ export class ServiceExchangeController {
         }
 
         const byRequester = serviceReq.requester_id.toString() === userId;
-        serviceReq.status = 'CANCELLED';
-        await serviceReq.save({ session: dbSession });
+        const cancelled = await ServiceRequest.findOneAndUpdate(
+          { _id: serviceId, status: 'REQUESTED' },
+          { $set: { status: 'CANCELLED' } },
+          { new: true, session: dbSession }
+        );
+        if (!cancelled) {
+          throw new ConflictError('Only requests that have not been accepted yet can be withdrawn or declined.');
+        }
 
         await CreditEngineService.releaseEscrow({
-          referenceExchangeId: serviceReq._id,
+          referenceExchangeId: cancelled._id,
           session: dbSession,
         });
 
@@ -306,13 +348,13 @@ export class ServiceExchangeController {
             {
               user_id: userId,
               action: byRequester ? 'SERVICE_WITHDRAWN' : 'SERVICE_DECLINED',
-              metadata: { service_id: serviceId, refunded_credits: serviceReq.agreed_credits },
+              metadata: { service_id: serviceId, refunded_credits: cancelled.agreed_credits },
             },
           ],
           { session: dbSession }
         );
 
-        return { serviceReq, byRequester };
+        return { serviceReq: cancelled, byRequester };
       });
 
       const { serviceReq, byRequester } = result;
@@ -350,6 +392,9 @@ export class ServiceExchangeController {
         if (serviceReq.status === 'DISPUTED') {
           throw new ConflictError('This service request is already disputed.');
         }
+        if (serviceReq.status === 'RESOLVED') {
+          throw new ConflictError('This dispute was already resolved by a moderator.');
+        }
 
         const frozenTx = await CreditEngineService.freezeEscrowForDispute({
           referenceExchangeId: serviceReq._id,
@@ -363,6 +408,7 @@ export class ServiceExchangeController {
         serviceReq.status = 'DISPUTED';
         serviceReq.dispute_reason = reason.trim();
         serviceReq.disputed_by = new Types.ObjectId(userId);
+        serviceReq.disputed_at = new Date();
         await serviceReq.save({ session: dbSession });
 
         await AuditLog.create(
