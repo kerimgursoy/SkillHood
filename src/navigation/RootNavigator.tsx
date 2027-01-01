@@ -6,7 +6,7 @@ import {
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
@@ -52,52 +52,61 @@ const MainTabs: React.FC = () => {
         ),
         tabBarActiveTintColor: '#FFFFFF',
         tabBarInactiveTintColor: '#CFCABB',
+        tabBarShowLabel: false,
         tabBarHideOnKeyboard: Platform.OS !== 'web',
         tabBarStyle: {
           backgroundColor: colors.ink,
           borderTopColor: colors.ink,
-          height: 60 + bottomPad,
+          height: 52 + bottomPad,
           paddingBottom: bottomPad,
-          paddingTop: 8,
+          paddingTop: 6,
         },
-        // React Navigation gives the icon a fixed-size box, so the icon is drawn on its own
-        // (a padded wrapper got clipped on iPhone). The active tab is marked under its label,
-        // like the pink bar in design D.
+        tabBarIconStyle: {
+          width: 44,
+          height: 36,
+        },
         tabBarIcon: ({ color, focused }) => {
           const icon = TAB_ICONS[route.name];
           return (
-            <Ionicons
-              name={icon ? (focused ? icon.active : icon.idle) : 'ellipse-outline'}
-              size={22}
-              color={focused ? colors.pink : color}
-            />
+            <View style={styles.tabIconWrap}>
+              <Ionicons
+                name={icon ? (focused ? icon.active : icon.idle) : 'ellipse-outline'}
+                size={24}
+                color={focused ? colors.pink : color}
+              />
+              <View style={[styles.tabIndicator, focused && styles.tabIndicatorActive]} />
+            </View>
           );
         },
-        tabBarLabel: ({ focused, color, children }) => (
-          <View style={styles.tabLabelWrap}>
-            <Text style={[styles.tabLabel, { color }]} numberOfLines={1}>
-              {children}
-            </Text>
-            <View style={[styles.tabIndicator, focused && styles.tabIndicatorActive]} />
-          </View>
-        ),
       })}
     >
       {/* Route names stay the same (push-notification taps and screens navigate by them);
-          only the visible titles and tab labels follow design D. */}
+          only the visible titles follow design D. */}
       <Tab.Screen
         name="Explore"
         component={ExploreScreen}
-        options={{ title: "What's on the board?", tabBarLabel: 'Explore' }}
+        options={{ title: "What's on the board?", tabBarAccessibilityLabel: 'Explore' }}
       />
       <Tab.Screen
         name="Exchanges"
         component={ExchangesScreen}
-        options={{ title: 'Your exchanges', tabBarLabel: 'Swaps' }}
+        options={{ title: 'Your exchanges', tabBarAccessibilityLabel: 'Swaps' }}
       />
-      <Tab.Screen name="Wallet" component={WalletScreen} options={{ title: 'Wallet' }} />
-      <Tab.Screen name="Schedule" component={ScheduleScreen} options={{ title: 'Schedule' }} />
-      <Tab.Screen name="Profile" component={ProfileScreen} options={{ title: 'Me', tabBarLabel: 'Me' }} />
+      <Tab.Screen
+        name="Wallet"
+        component={WalletScreen}
+        options={{ title: 'Wallet', tabBarAccessibilityLabel: 'Wallet' }}
+      />
+      <Tab.Screen
+        name="Schedule"
+        component={ScheduleScreen}
+        options={{ title: 'Schedule', tabBarAccessibilityLabel: 'Schedule' }}
+      />
+      <Tab.Screen
+        name="Profile"
+        component={ProfileScreen}
+        options={{ title: 'Me', tabBarAccessibilityLabel: 'Profile' }}
+      />
     </Tab.Navigator>
   );
 };
@@ -184,13 +193,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tabLabelWrap: { alignItems: 'center', gap: 3 },
-  tabLabel: {
-    fontFamily: fonts.display,
-    fontSize: 12,
-    textTransform: 'uppercase',
-    letterSpacing: 0.3,
-  },
-  tabIndicator: { width: 22, height: 3, borderRadius: 2, backgroundColor: 'transparent' },
+  tabIconWrap: { alignItems: 'center', justifyContent: 'center', gap: 4 },
+  tabIndicator: { width: 20, height: 3, borderRadius: 2, backgroundColor: 'transparent' },
   tabIndicatorActive: { backgroundColor: colors.pink },
 });

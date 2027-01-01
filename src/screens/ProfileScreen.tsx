@@ -63,6 +63,7 @@ export const ProfileScreen: React.FC = () => {
     };
   }, [transactions, currentUser]);
 
+  const [editingProfile, setEditingProfile] = useState(false);
   const [draftUsername, setDraftUsername] = useState<string | null>(null);
   const [draftBio, setDraftBio] = useState<string | null>(null);
   const username = draftUsername ?? currentUser?.username ?? '';
@@ -71,6 +72,17 @@ export const ProfileScreen: React.FC = () => {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
+
+  const toggleEditProfile = () => {
+    setError(null);
+    if (editingProfile) {
+      setDraftUsername(null);
+      setDraftBio(null);
+      setEditingProfile(false);
+    } else {
+      setEditingProfile(true);
+    }
+  };
 
   const myListings = useMemo(
     () => listings.filter((l) => l.user_id === currentUser?._id),
@@ -157,6 +169,7 @@ export const ProfileScreen: React.FC = () => {
     }
     setDraftUsername(null);
     setDraftBio(null);
+    setEditingProfile(false);
     showToast('Profile details updated.');
   };
 
@@ -227,9 +240,30 @@ export const ProfileScreen: React.FC = () => {
         </View>
       )}
 
-      {/* Design D: who you are, as a note pinned to the board. */}
+      {error && !editingProfile && (
+        <View style={styles.errorBanner}>
+          <Ionicons name="alert-circle" size={18} color={colors.danger} />
+          <Text style={styles.error}>{error}</Text>
+        </View>
+      )}
+
+      {/* Design D: who you are, as a note pinned to the board, with inline edit via gear icon. */}
       <View style={styles.profileNote}>
         <View style={styles.noteTape} />
+        <Pressable
+          style={[styles.gearBtn, editingProfile && styles.gearBtnActive]}
+          onPress={toggleEditProfile}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={editingProfile ? 'Close edit profile' : 'Edit profile'}
+        >
+          <Ionicons
+            name={editingProfile ? 'close' : 'settings-outline'}
+            size={18}
+            color={editingProfile ? colors.onInk : colors.ink}
+          />
+        </Pressable>
+
         <View style={styles.noteTop}>
           <Avatar uri={currentUser?.avatar_url} name={currentUser?.username} size={68} />
           <View style={styles.noteInfo}>
@@ -242,19 +276,67 @@ export const ProfileScreen: React.FC = () => {
           </View>
         </View>
         <Text style={styles.meta}>Email: {currentUser?.email}</Text>
-        <View style={styles.avatarActions}>
-          <Pressable style={styles.photoBtn} onPress={handlePickAvatar} disabled={uploadingPhoto}>
-            <Ionicons name="camera-outline" size={16} color={colors.text} />
-            <Text style={styles.photoBtnText}>
-              {uploadingPhoto ? 'Uploading...' : currentUser?.avatar_url ? 'Change Photo' : 'Upload Photo'}
-            </Text>
-          </Pressable>
-          {currentUser?.avatar_url ? (
-            <Pressable onPress={handleRemoveAvatar} disabled={uploadingPhoto}>
-              <Text style={styles.removePhotoText}>Remove photo</Text>
-            </Pressable>
-          ) : null}
-        </View>
+
+        {editingProfile && (
+          <View style={styles.editSection}>
+            <View style={styles.avatarActions}>
+              <Pressable style={styles.photoBtn} onPress={handlePickAvatar} disabled={uploadingPhoto}>
+                <Ionicons name="camera-outline" size={16} color={colors.text} />
+                <Text style={styles.photoBtnText}>
+                  {uploadingPhoto ? 'Uploading...' : currentUser?.avatar_url ? 'Change Photo' : 'Upload Photo'}
+                </Text>
+              </Pressable>
+              {currentUser?.avatar_url ? (
+                <Pressable onPress={handleRemoveAvatar} disabled={uploadingPhoto}>
+                  <Text style={styles.removePhotoText}>Remove photo</Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            <Text style={styles.fieldLabel}>Username</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Username"
+              autoCapitalize="none"
+              value={username}
+              onChangeText={setDraftUsername}
+            />
+
+            <Text style={styles.fieldLabel}>Bio</Text>
+            <TextInput
+              style={[styles.input, styles.multiline]}
+              multiline
+              placeholder="Short bio..."
+              value={bio}
+              onChangeText={setDraftBio}
+            />
+
+            {error && <Text style={styles.error}>{error}</Text>}
+
+            <View style={styles.editActions}>
+              <Pressable style={styles.cancelEditBtn} onPress={toggleEditProfile} disabled={saving}>
+                <Text style={styles.secondaryBtnText}>Cancel</Text>
+              </Pressable>
+              <Pressable style={styles.saveEditBtn} onPress={handleSaveProfile} disabled={saving}>
+                <Text style={styles.primaryBtnText}>{saving ? 'Saving...' : 'Save'}</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.prefRow}>
+              <View style={styles.prefInfo}>
+                <Text style={styles.prefTitle}>Push Notifications</Text>
+                <Text style={styles.muted}>Get alerts on this device for bookings, deliveries & payouts.</Text>
+              </View>
+              <Switch
+                value={pushEnabled}
+                onValueChange={handleTogglePush}
+                disabled={updatingPush}
+                trackColor={{ false: colors.border, true: colors.primaryBorder }}
+                thumbColor={pushEnabled ? colors.primary : colors.surface}
+              />
+            </View>
+          </View>
+        )}
       </View>
 
       <Pressable style={styles.card} onPress={() => navigation.navigate('Exchanges' as never)}>
@@ -281,44 +363,6 @@ export const ProfileScreen: React.FC = () => {
           {currentUser?.reputation_score.toFixed(2)}
         </Text>
       </Pressable>
-
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Edit profile</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Username"
-          autoCapitalize="none"
-          value={username}
-          onChangeText={setDraftUsername}
-        />
-        <TextInput
-          style={[styles.input, styles.multiline]}
-          multiline
-          placeholder="Short bio..."
-          value={bio}
-          onChangeText={setDraftBio}
-        />
-
-        {error && <Text style={styles.error}>{error}</Text>}
-
-        <Pressable style={styles.primaryBtn} onPress={handleSaveProfile} disabled={saving}>
-          <Text style={styles.primaryBtnText}>{saving ? 'Saving...' : 'Save Profile'}</Text>
-        </Pressable>
-
-        <View style={styles.prefRow}>
-          <View style={styles.prefInfo}>
-            <Text style={styles.prefTitle}>Push Notifications</Text>
-            <Text style={styles.muted}>Get alerts on this device for bookings, deliveries & payouts.</Text>
-          </View>
-          <Switch
-            value={pushEnabled}
-            onValueChange={handleTogglePush}
-            disabled={updatingPush}
-            trackColor={{ false: colors.border, true: colors.primaryBorder }}
-            thumbColor={pushEnabled ? colors.primary : colors.surface}
-          />
-        </View>
-      </View>
 
       <View style={styles.card}>
         <Text style={styles.cardTitle}>My Skill Listings ({myListings.length})</Text>
@@ -417,6 +461,17 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   bannerText: { fontFamily: fonts.bodySemi, color: colors.success, fontSize: 13, flex: 1 },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.dangerSoft,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    borderRadius: radius.sm,
+    borderWidth: 2,
+    borderColor: colors.danger,
+  },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.md,
@@ -625,7 +680,25 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     gap: 10,
     marginTop: 8,
+    position: 'relative',
     ...shadows.elevated,
+  },
+  gearBtn: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 34,
+    height: 34,
+    borderRadius: radius.sm,
+    borderWidth: 2,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+  },
+  gearBtnActive: {
+    backgroundColor: colors.ink,
   },
   noteTape: {
     position: 'absolute',
@@ -641,10 +714,47 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
+    paddingRight: 42,
   },
   noteInfo: {
     flex: 1,
     gap: 3,
+  },
+  editSection: {
+    borderTopWidth: 2,
+    borderTopColor: colors.border,
+    paddingTop: 12,
+    gap: 8,
+  },
+  fieldLabel: {
+    fontFamily: fonts.monoBold,
+    fontSize: 11,
+    color: colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  editActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 2,
+  },
+  cancelEditBtn: {
+    flex: 1,
+    backgroundColor: colors.surface,
+    paddingVertical: 11,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: colors.border,
+  },
+  saveEditBtn: {
+    flex: 2,
+    backgroundColor: colors.ink,
+    paddingVertical: 11,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: colors.border,
   },
   noteName: {
     fontFamily: fonts.bodyHeavy,

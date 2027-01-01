@@ -92,12 +92,13 @@ async function main(): Promise<void> {
       '--port',
       String(PORT),
       '--bind_ip',
-      HOST,
+      '127.0.0.1,::1',
+      '--ipv6',
       '--dbpath',
       DB_PATH,
       '--quiet',
     ],
-    { stdio: ['ignore', 'pipe', 'pipe'] }
+    { stdio: ['ignore', 'ignore', 'pipe'] }
   );
 
   mongod.stderr?.on('data', (chunk) => {
